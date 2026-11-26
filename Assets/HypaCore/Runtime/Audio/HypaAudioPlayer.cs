@@ -115,7 +115,14 @@ namespace HypaCore
             byte[] bytes = s.AudioBytes;
             if (bytes == null && !string.IsNullOrEmpty(s.AudioBase64)) bytes = Convert.FromBase64String(s.AudioBase64);
             if (bytes == null && !string.IsNullOrEmpty(s.AudioUrl)) bytes = await HypaHttp.GetBytesAsync(s.AudioUrl, ct); // off main thread
+            return await LoadClipFromBytesAsync(bytes, s.Mime, ct);
+        }
+
+        /// <summary>Decodes raw audio bytes (WAV in memory, compressed formats via UnityWebRequestMultimedia) to an AudioClip.</summary>
+        public static async Task<AudioClip> LoadClipFromBytesAsync(byte[] bytes, string mime, CancellationToken ct)
+        {
             if (bytes == null || bytes.Length == 0) return null;
+            ct.ThrowIfCancellationRequested();
 
             if (WavDecoder.TryDecode(bytes, out var samples, out var ch, out var rate))
             {
@@ -123,13 +130,33 @@ namespace HypaCore
                 clip.SetData(samples, 0);
                 return clip;
             }
-            return await DecodeCompressedAsync(bytes, s.Mime, ct);
+            return await DecodeCompressedAsync(bytes, mime, ct);
         }
 
         static async Task<AudioClip> DecodeCompressedAsync(byte[] bytes, string mime, CancellationToken ct)
         {
             mime = mime ?? "";
             var type = mime.Contains("ogg") ? AudioType.OGGVORBIS : AudioType.MPEG;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            var contentType = !string.IsNullOrWhiteSpace(mime) ? mime : (type == AudioType.OGGVORBIS ? "audio/ogg" : "audio/mpeg");
+            var dataUri = "data:" + contentType + ";base64," + Convert.ToBase64String(bytes);
+            using (var req = UnityWebRequestMultimedia.GetAudioClip(dataUri, type))
+            {
+                var op = req.SendWebRequest();
+                while (!op.isDone)
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        req.Abort();
+                        ct.ThrowIfCancellationRequested();
+                    }
+                    await Task.Yield();
+                }
+                if (req.result != UnityWebRequest.Result.Success)
+                    throw new HypaException(HypaErrorKind.InvalidResponse, "Could not decode audio (" + contentType + ") on WebGL: " + req.error);
+                return DownloadHandlerAudioClip.GetContent(req);
+            }
+#else
             var path = Path.Combine(Application.temporaryCachePath, "hypa_tts_" + Guid.NewGuid().ToString("N") + (type == AudioType.MPEG ? ".mp3" : ".ogg"));
             File.WriteAllBytes(path, bytes);
             try
@@ -144,6 +171,7 @@ namespace HypaCore
                 }
             }
             finally { try { File.Delete(path); } catch { } }
+#endif
         }
     }
 }

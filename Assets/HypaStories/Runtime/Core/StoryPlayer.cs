@@ -49,7 +49,7 @@ namespace HypaStories
         public bool Settling { get; private set; }
         public int LineCount => Story?.Timeline.Captions.Length ?? 0;
         /// <summary>Where line <paramref name="i"/>'s audio is (debug panel).</summary>
-        public string LineVoiceState(int i) => Story != null && i >= 0 && i < Caps.Length ? _voice.CacheState(Text(i), Spoken(i)) : "";
+        public string LineVoiceState(int i) => Story != null && i >= 0 && i < Caps.Length ? _voice.CacheState(Text(i), Spoken(i), LineId(i)) : "";
         public StoryLanguage LineLanguage(int i) => Story != null && i >= 0 && i < Caps.Length ? Spoken(i) : null;
         public string LineText(int i) => Story != null && i >= 0 && i < Caps.Length ? Text(i) : "";
         float _hold = float.PositiveInfinity, _lastT;
@@ -64,6 +64,7 @@ namespace HypaStories
 
         Caption[] Caps => Story.Timeline.Captions;
         string Text(int i) => Caps[i].TextFor(Language.Code);
+        string LineId(int i) => Caps[i].Id;
 
         /// <summary>
         /// The language a line is spoken in. A line with no translation is told in English, so a Yoruba (or any other) listener
@@ -77,6 +78,7 @@ namespace HypaStories
             StopTts();
             Story = story;
             Language = language;
+            _voice.StoryId = story?.Id;
             _voice.Voices = story.VoicesFor;
             _voice.NewSession();
             Director = new StoryDirector(story.Timeline);
@@ -90,8 +92,8 @@ namespace HypaStories
         {
             // the opening line asks Auto first, so the voice locked for the story is the one that speaks it; the next line then
             // asks for that same voice instead of waiting on a filler
-            var first = _voice.PrepareAsync(Text(0), Spoken(0), ct);
-            for (var k = 1; k <= Ahead && k < Caps.Length; k++) _voice.Prefetch(Text(k), Spoken(k)); // they wait for the opening line's voice
+            var first = _voice.PrepareAsync(Text(0), Spoken(0), ct, LineId(0));
+            for (var k = 1; k <= Ahead && k < Caps.Length; k++) _voice.Prefetch(Text(k), Spoken(k), LineId(k)); // they wait for the opening line's voice
             var lines = StoryLanguages.Lines(Language.Code);
             foreach (var text in lines.Filler) _voice.Prefetch(text, Language);
             foreach (var text in lines.Resume) _voice.Prefetch(text, Language);
@@ -127,12 +129,12 @@ namespace HypaStories
                     T = _lastT = Caps[i].At;
                     _hold = Caps[i].At;                       // wait at the line's start until its audio starts
                     WaitingFor = i; WaitingSince = HypaTrace.Now;
-                    var line = await PrepareLine(Text(i), Spoken(i), ct);
+                    var line = await PrepareLine(Text(i), Spoken(i), ct, LineId(i));
                     if (token != _ttsToken) return;
                     WaitingFor = -1;
                     if (HypaTrace.Enabled)
                         HypaTrace.Add("player", $"line {i + 1} {(line.Clip != null ? $"ready, {line.Clip.length:0.0}s clip" : "SILENT")} after {HypaTrace.Now - WaitingSince:0.0}s wait");
-                    for (var k = i + 1; k <= i + Ahead && k < Caps.Length; k++) _voice.Prefetch(Text(k), Spoken(k));
+                    for (var k = i + 1; k <= i + Ahead && k < Caps.Length; k++) _voice.Prefetch(Text(k), Spoken(k), LineId(k));
                     var next = i + 1 < Caps.Length ? Caps[i + 1].At : Caps[i].Until + 1f;
                     await _voice.PlayAsync(line, _ => _hold = next - 0.01f, ct);
                     if (token != _ttsToken) return;
@@ -146,9 +148,9 @@ namespace HypaStories
         }
 
         // The fetch carries on after a timeout, so the line's audio is cached for the next time it is read.
-        async Task<SpeechLine> PrepareLine(string text, StoryLanguage lang, CancellationToken ct)
+        async Task<SpeechLine> PrepareLine(string text, StoryLanguage lang, CancellationToken ct, string lineId = null)
         {
-            var prepared = _voice.PrepareAsync(text, lang, ct);
+            var prepared = _voice.PrepareAsync(text, lang, ct, lineId);
             if (await Task.WhenAny(prepared, Task.Delay(LineTimeoutMs, ct)) == prepared) return await prepared;
             ct.ThrowIfCancellationRequested();
             if (HypaTrace.Enabled) HypaTrace.Add("player", $"line timed out after {LineTimeoutMs / 1000}s: plays silently");
