@@ -102,5 +102,18 @@ namespace HypaCore.Tests
 
         [Test] public void AMissingProxyUrl_FailsLoudly()
             => Assert.Throws<System.ArgumentException>(() => new HypaProxyClient("", new FakeAuth()));
+
+        [Test] public void ProxyExceptions_ConvertToHypaExceptionKinds()
+        {
+            Assert.AreEqual(HypaErrorKind.Unauthorized, new HypaProxyException(ProxyApi.ErrorUnauthenticated, "unauth", 401).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.Unauthorized, new HypaProxyException(ProxyApi.ErrorAppCheck, "appcheck", 403).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.RateLimited, new HypaProxyException(ProxyApi.ErrorQuota, "limit", 429, new ProxyErrorBody { scope = "user_seconds" }).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.InsufficientBalance, new HypaProxyException(ProxyApi.ErrorQuota, "balance", 429, new ProxyErrorBody { scope = "provider_balance" }).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.Timeout, new HypaProxyException(ProxyApi.ErrorUpstream, "slow", 504, new ProxyErrorBody { reason = "timeout" }).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.ToolError, new HypaProxyException(ProxyApi.ErrorUpstream, "tool", 502, new ProxyErrorBody { reason = "tool_error" }).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.Offline, new HypaProxyException(ProxyApi.ErrorUpstream, "unreachable", 0).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.BadRequest, new HypaProxyException(ProxyApi.ErrorBadRequest, "bad", 400).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.Server, new HypaProxyException(ProxyApi.ErrorInternal, "err", 500).ToHypaException().Kind);
+        }
     }
 }

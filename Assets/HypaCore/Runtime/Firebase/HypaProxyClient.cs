@@ -5,6 +5,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+#if UNITY_WEBGL && !UNITY_EDITOR
+using UnityEngine.Networking;
+#endif
 
 namespace HypaCore.Hybrid
 {
@@ -15,12 +18,16 @@ namespace HypaCore.Hybrid
     /// </summary>
     public sealed class HypaProxyClient
     {
+#if !UNITY_WEBGL || UNITY_EDITOR
         static readonly HttpClient SharedHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+#endif
         static readonly JsonSerializerSettings Json = new JsonSerializerSettings { NullValueHandling = NullValueHandling.Ignore };
 
         readonly string _baseUrl;
         readonly IHypaAuth _auth;
+#if !UNITY_WEBGL || UNITY_EDITOR
         readonly HttpClient _http;
+#endif
 
         /// <param name="baseUrl">The functions' origin, e.g. https://REGION-PROJECT.cloudfunctions.net or the Hosting rewrite origin.</param>
         public HypaProxyClient(string baseUrl, IHypaAuth auth, HttpMessageHandler handler = null)
@@ -28,7 +35,9 @@ namespace HypaCore.Hybrid
             if (string.IsNullOrEmpty(baseUrl)) throw new ArgumentException("The Hypa proxy URL is not configured.", nameof(baseUrl));
             _baseUrl = baseUrl.TrimEnd('/');
             _auth = auth ?? throw new ArgumentNullException(nameof(auth));
+#if !UNITY_WEBGL || UNITY_EDITOR
             _http = handler != null ? new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) } : SharedHttp;
+#endif
         }
 
         /// <summary>The proxy from the app's configuration (<see cref="HypaConfig.BaseUrl"/>) and the current account.</summary>
@@ -44,13 +53,21 @@ namespace HypaCore.Hybrid
             string idToken, appCheck;
             try
             {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                idToken = await _auth.IdTokenAsync();
+                appCheck = await _auth.AppCheckTokenAsync();
+#else
                 idToken = await _auth.IdTokenAsync().ConfigureAwait(false);
                 appCheck = await _auth.AppCheckTokenAsync().ConfigureAwait(false);
+#endif
             }
             catch (Exception e) when (!(e is OperationCanceledException))
             {
                 throw new HypaProxyException(ProxyApi.ErrorUnauthenticated, "Not signed in: " + e.Message, 0);
             }
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return await PostWebGlAsync<T>(path, idToken, appCheck, body, ct);
+#else
             using (var req = new HttpRequestMessage(HttpMethod.Post, _baseUrl + path))
             {
                 req.Headers.TryAddWithoutValidation(ProxyApi.AuthorizationHeader, "Bearer " + idToken);
@@ -67,7 +84,45 @@ namespace HypaCore.Hybrid
                     catch (JsonException) { throw new HypaProxyException(ProxyApi.ErrorUpstream, path + ": the proxy's answer was not JSON.", (int)res.StatusCode); }
                 }
             }
+#endif
         }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        async Task<T> PostWebGlAsync<T>(string path, string idToken, string appCheck, object body, CancellationToken ct)
+        {
+            var payload = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(body, Json));
+            using (var req = new UnityWebRequest(_baseUrl + path, UnityWebRequest.kHttpVerbPOST))
+            {
+                req.uploadHandler = new UploadHandlerRaw(payload);
+                req.downloadHandler = new DownloadHandlerBuffer();
+                req.timeout = 60;
+                req.SetRequestHeader("Content-Type", "application/json");
+                req.SetRequestHeader(ProxyApi.AuthorizationHeader, "Bearer " + idToken);
+                req.SetRequestHeader(ProxyApi.AppCheckHeader, appCheck);
+
+                var op = req.SendWebRequest();
+                while (!op.isDone)
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        req.Abort();
+                        ct.ThrowIfCancellationRequested();
+                    }
+                    await Task.Yield();
+                }
+
+                var status = (int)req.responseCode;
+                var text = req.downloadHandler?.text ?? "";
+                if (req.result == UnityWebRequest.Result.ConnectionError || (req.result != UnityWebRequest.Result.Success && status <= 0))
+                    throw new HypaProxyException(ProxyApi.ErrorUpstream, "The proxy could not be reached: " + req.error, 0);
+                if (req.result != UnityWebRequest.Result.Success || status < 200 || status >= 300)
+                    throw HypaProxyException.FromResponse(status, text);
+
+                try { return JsonConvert.DeserializeObject<T>(text); }
+                catch (JsonException) { throw new HypaProxyException(ProxyApi.ErrorUpstream, path + ": the proxy's answer was not JSON.", status); }
+            }
+        }
+#endif
     }
 
     /// <summary>A proxy failure. <see cref="Code"/> is one of the <c>ProxyApi.Error*</c> codes.</summary>
@@ -100,5 +155,50 @@ namespace HypaCore.Hybrid
 
         /// <summary>Seconds to wait before trying again (quota), or null.</summary>
         public int? RetryAfterSeconds => Details?.retryAfterSeconds;
+
+        /// <summary>Converts this proxy failure to a <see cref="HypaException"/> so callers using <see cref="HypaErrorKind"/> handle it uniformly.</summary>
+        public HypaException ToHypaException()
+        {
+            HypaErrorKind kind;
+            switch (Code)
+            {
+                case ProxyApi.ErrorUnauthenticated:
+                case ProxyApi.ErrorAppCheck:
+                    kind = HypaErrorKind.Unauthorized;
+                    break;
+                case ProxyApi.ErrorQuota:
+                    kind = Details?.scope == "provider_balance" ? HypaErrorKind.InsufficientBalance : HypaErrorKind.RateLimited;
+                    break;
+                case ProxyApi.ErrorBadRequest:
+                case ProxyApi.ErrorTooLarge:
+                case ProxyApi.ErrorNotFound:
+                case ProxyApi.ErrorMethodNotAllowed:
+                    kind = HypaErrorKind.BadRequest;
+                    break;
+                case ProxyApi.ErrorUpstream:
+                    switch (Details?.reason)
+                    {
+                        case "timeout": kind = HypaErrorKind.Timeout; break;
+                        case "unavailable": kind = HypaErrorKind.Unavailable; break;
+                        case "tool_error": kind = HypaErrorKind.ToolError; break;
+                        case "rejected": kind = HypaErrorKind.BadRequest; break;
+                        case "invalid_response": kind = HypaErrorKind.InvalidResponse; break;
+                        default:
+                            if (Status == 0) kind = HypaErrorKind.Offline;
+                            else if (Status == 504) kind = HypaErrorKind.Timeout;
+                            else if (Status == 503) kind = HypaErrorKind.Unavailable;
+                            else kind = HypaErrorKind.Server;
+                            break;
+                    }
+                    break;
+                case ProxyApi.ErrorInternal:
+                    kind = HypaErrorKind.Server;
+                    break;
+                default:
+                    kind = Status == 0 ? HypaErrorKind.Offline : Status >= 500 ? HypaErrorKind.Server : HypaErrorKind.BadRequest;
+                    break;
+            }
+            return new HypaException(kind, Message, Status, Code, this);
+        }
     }
 }
