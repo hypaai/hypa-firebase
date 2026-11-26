@@ -339,6 +339,14 @@ namespace HypaStories
             return await HypaAudioPlayer.LoadClipFromBytesAsync(speech.AudioBytes, speech.Mime, _life.Token); // main thread: we were called from it
         }
 
+        Task<HypaSpeech> Speak(string text, string language, string voice, string model)
+        {
+            HypaProxyClient proxy;
+            try { proxy = HypaProxyClient.FromConfig(); }
+            catch (ArgumentException e) { throw new HypaException(HypaErrorKind.MissingConfiguration, e.Message); }
+            return proxy.SpeechAsync(text, language, voice, model, _life.Token);
+        }
+
         /// <summary>A line with no audio, "spoken" for about as long as it would take to say.</summary>
         public static SpeechLine Silent(string text) => new SpeechLine { Text = text, Seconds = 0.25f + text.Length * 0.028f };
 
@@ -367,7 +375,7 @@ namespace HypaStories
                 // pause, since an instant retry of a busy or rate-limited service fails the same way
                 try
                 {
-                    await Task.Delay(RetryMs, ct);
+                    await HypaAsync.Delay(RetryMs, ct);
                     if (OfflineNow) return Silent(text);
                     var clip = await WithCancellation(Fetch(text, language, lineId), ct);
                     if (clip != null) return new SpeechLine { Text = text, Clip = clip, Seconds = clip.length };
@@ -406,8 +414,7 @@ namespace HypaStories
             {
                 while (token == _playToken && !_skip && Time.realtimeSinceStartup < end && (line.Clip == null || _speech.isPlaying))
                 {
-                    ct.ThrowIfCancellationRequested();
-                    await Task.Yield();
+                    await HypaAsync.NextFrame(ct);
                 }
             }
             finally

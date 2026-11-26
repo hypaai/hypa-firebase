@@ -1,3 +1,9 @@
+#if UNITY_WEBGL || (UNITY_ANDROID && HYPA_FLAT)
+using HypaCore.Hybrid;
+#endif
+#if UNITY_WEBGL
+using HypaCore.Hybrid.Web;
+#endif
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -97,6 +103,9 @@ namespace HypaCore
         void Update()
         {
             if (Application.isEditor && Input.GetKeyDown(KeyCode.M)) ToggleMenu();
+#if UNITY_ANDROID && HYPA_FLAT
+            if (_setupChanged) { _setupChanged = false; if (_phoneOnDevice != null) Ui.SetLabel(_phoneOnDevice, _setup.ShortLabel); }
+#endif
         }
 
         // Sound after a build. Build and Run launches the app while the headset is asleep. Unity opens its sound stream right
@@ -108,7 +117,14 @@ namespace HypaCore
         bool _reopenAudio = true; // the stream opened at launch may be muted: reopen it once the headset is in use
 
         void OnApplicationPause(bool paused) { if (paused) _reopenAudio = true; }
-        void OnApplicationFocus(bool focus) { if (focus) ReopenAudioWhenWorn(); }
+        void OnApplicationFocus(bool focus)
+        {
+            if (!focus) return;
+            ReopenAudioWhenWorn();
+#if UNITY_ANDROID && HYPA_FLAT
+            if (_setup != null) _ = _setup.RefreshAsync();
+#endif
+        }
 
         void ReopenAudioWhenWorn()
         {
@@ -210,6 +226,11 @@ namespace HypaCore
             Ui.Button("Lens (beta)", _menu, new Vector3(0, 0.005f, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => OpenOrResume(HypaScenes.Lens));
 #endif
             Ui.Button("How it works", _menu, new Vector3(0, -0.065f, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => ShowHelp(true));
+#if UNITY_WEBGL
+            BuildOnDeviceRow();
+#elif UNITY_ANDROID && HYPA_FLAT
+            BuildPhoneOnDeviceRow();
+#endif
             _status = Ui.Text(_menu, "", 0.015f, new Vector3(0, -0.18f, 0), Color.white);
             _menu.gameObject.SetActive(false);
 
@@ -249,13 +270,80 @@ namespace HypaCore
             }
             Section("languages", "Stories",
                 "Choose a story by the campfire. The storyteller tells it in your language, and the words light up with the voice. Raise a hand to ask a question. At the end, Try Hypa translates a few words. In your room, the door leads to the hut, the village, or the fire. Step through, then step back to come home.");
+#if UNITY_WEBGL
+            // Lens is not on the web; this space explains on-device AI instead (G03).
+            Section("languages", "On-device AI",
+                "Desktop Chrome 139 or newer can answer with Gemini Nano on your computer, even offline. In chrome://flags, enable \"Prompt API for Gemini Nano\", restart Chrome, then download the model once from Home. Other browsers use Gemini in the cloud.");
+#else
             Section("camera", "Lens (beta)",
                 "Look at a sign, menu or book and pinch Capture. The text and its translation open in a popup: hear it, or save it to practise later. Caption reads the whole view at once.");
+#endif
             Ui.Text(_help, Ui.Wrap("Return to the campfire, then select Back to go Home. In Lens, select X.", chars), bodyH,
                 new Vector3(left, y, 0), body, TextAnchor.UpperLeft);
             // Ui.IconButton("chevron-left", _help, new Vector3(0f, -h / 2f + pad + 0.03f, -0.001f), 0.028f, () => ShowHelp(false)); // back to Home (Stories' chevron)
             _help.gameObject.SetActive(false);
         }
+
+#if UNITY_WEBGL
+        PinchTarget _onDevice;
+        bool _downloading;
+
+        /// <summary>On-device model status on Home (web): ready, downloadable (select to download), downloading, or not here.</summary>
+        void BuildOnDeviceRow()
+        {
+            _onDevice = Ui.Button("On-device AI", _menu, new Vector3(0, -0.125f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, OnDevicePressed);
+            if (HybridServices.Current.OnDevice is ChromeNanoModel nano) nano.Changed += ShowOnDeviceStatus;
+            ShowOnDeviceStatus();
+        }
+
+        async void ShowOnDeviceStatus()
+        {
+            var model = HybridServices.Current.OnDevice;
+            var status = model is ChromeNanoModel nano ? nano.Status : await model.StatusAsync();
+            if (_onDevice == null) return;
+            Ui.SetLabel(_onDevice, status == ChromeNanoModel.StatusAvailable ? "On-device AI: ready"
+                : status == ChromeNanoModel.StatusDownloadable ? "Get on-device AI (one-time download)"
+                : status == ChromeNanoModel.StatusDownloading ? (_downloading ? $"Downloading on-device AI {Mathf.RoundToInt(((ChromeNanoModel)model).DownloadProgress * 100)}%" : "On-device AI is downloading")
+                : "On-device AI: cloud in this browser");
+        }
+
+        async void OnDevicePressed()
+        {
+            var nano = HybridServices.Current.OnDevice as ChromeNanoModel;
+            if (nano == null || nano.Status == ChromeNanoModel.StatusAvailable || nano.Status == ChromeNanoModel.StatusUnavailable) { ShowHelp(true); return; }
+            if (_downloading) return;
+            _downloading = true;
+            // Called from the press itself: Chrome only starts a model download after a user gesture.
+            try { await nano.DownloadAsync(); }
+            catch (System.Exception e) { Debug.LogWarning($"Hypa: on-device model download did not finish ({(e as WebBridgeException)?.Code ?? e.GetType().Name})."); }
+            finally { _downloading = false; ShowOnDeviceStatus(); }
+        }
+#endif
+
+#if UNITY_ANDROID && HYPA_FLAT
+        PinchTarget _phoneOnDevice;
+        OnDeviceSetup _setup;
+        volatile bool _setupChanged;
+
+        /// <summary>
+        /// On-device model on Home (phone): ready, downloadable (select to download), downloading with progress, failed (select to retry),
+        /// or not on this phone. A headset build is not flat, so Quest never gets this row. Changes arrive on a worker thread, so the
+        /// label is set from Update.
+        /// </summary>
+        void BuildPhoneOnDeviceRow()
+        {
+            _phoneOnDevice = Ui.Button("On-device AI", _menu, new Vector3(0, -0.125f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, OnPhoneOnDevicePressed);
+            _setup = new OnDeviceSetup(HybridServices.Current.OnDevice);
+            _setup.Changed += () => _setupChanged = true;
+            _setupChanged = true;
+            _ = _setup.RefreshAsync();
+        }
+
+        void OnPhoneOnDevicePressed()
+        {
+            if (_setup != null && _setup.CanDownload) _ = _setup.DownloadAsync();
+        }
+#endif
 
         /// <summary>Opens/closes Home. Modes call this from their X.</summary>
         public void ToggleMenu() { if (_menu != null) ShowMenu(!_menu.gameObject.activeSelf); }
