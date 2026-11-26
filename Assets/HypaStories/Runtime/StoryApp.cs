@@ -686,7 +686,7 @@ namespace HypaStories
             {
                 _list.Root.gameObject.SetActive(true);
                 _list.Follow.Snap();
-                _list.RefreshOfflineStates();
+                _list.RefreshStorageStates();
             }
         }
 

@@ -13,7 +13,8 @@ const AUDIO_CACHE_NAME = "hypa-offline-audio-v1";
 const SHELL_PRECACHE_URLS = [
   "./",
   "./index.html",
-  "./favicon.png"
+  "./favicon.png",
+  "./offline-audio.js"
 ];
 
 const EXCLUDED_API_HOSTS = [

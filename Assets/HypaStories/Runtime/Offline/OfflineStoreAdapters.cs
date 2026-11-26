@@ -32,10 +32,11 @@ namespace HypaStories
             string voice,
             CancellationToken ct)
         {
-            if (string.IsNullOrEmpty(storyId) || string.IsNullOrEmpty(langCode) || string.IsNullOrEmpty(lineId))
+            if (string.IsNullOrEmpty(storyId) || string.IsNullOrEmpty(langCode) || string.IsNullOrEmpty(text))
                 return null;
-            var hash = OfflineTextHash.Compute(text ?? "");
-            var hit = await _store.TryGetLineAsync(storyId, langCode, lineId, hash, model, voice, ct).ConfigureAwait(false);
+            var hash = OfflineTextHash.Compute(text);
+            var effectiveLineId = string.IsNullOrEmpty(lineId) ? "text-" + hash.Substring(0, 16) : lineId;
+            var hit = await _store.TryGetLineAsync(storyId, langCode, effectiveLineId, hash, model, voice, ct).ConfigureAwait(false);
             if (hit == null || hit.Bytes == null || hit.Bytes.Length == 0) return null;
             return (hit.Bytes, hit.Mime);
         }
@@ -51,11 +52,12 @@ namespace HypaStories
             string mime,
             CancellationToken ct)
         {
-            if (string.IsNullOrEmpty(storyId) || string.IsNullOrEmpty(langCode) || string.IsNullOrEmpty(lineId) || bytes == null || bytes.Length == 0)
+            if (string.IsNullOrEmpty(storyId) || string.IsNullOrEmpty(langCode) || string.IsNullOrEmpty(text) || bytes == null || bytes.Length == 0)
                 return Task.CompletedTask;
-            var hash = OfflineTextHash.Compute(text ?? "");
+            var hash = OfflineTextHash.Compute(text);
+            var effectiveLineId = string.IsNullOrEmpty(lineId) ? "text-" + hash.Substring(0, 16) : lineId;
             // Auto-cached lines played online are non-pinned so LRU eviction frees them before explicit downloads.
-            return _store.PutLineAsync(storyId, langCode, lineId, hash, model, voice, bytes, mime, pinned: false, ct);
+            return _store.PutLineAsync(storyId, langCode, effectiveLineId, hash, model, voice, bytes, mime, pinned: false, ct);
         }
 
         // ---------- IOfflineLineSink (StoryOfflineDownloader) ----------

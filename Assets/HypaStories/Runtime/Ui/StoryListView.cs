@@ -158,6 +158,9 @@ namespace HypaStories
             _offlineDirty = true;
         }
 
+        /// <summary>Re-queries persistent offline storage for the active language and updates card badges.</summary>
+        public void RefreshStorageStates() => RefreshStorageStates(_language);
+
         async void RefreshStorageStates(StoryLanguage lang)
         {
             if (_offlineDownloader == null || lang == null) return;

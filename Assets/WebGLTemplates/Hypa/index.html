@@ -91,9 +91,43 @@
         window.addEventListener("offline", function () { notifyConnectivity(false); });
 
         if ("serviceWorker" in navigator) {
+          var buildUrlsToWarm = [
+            "./",
+            "./index.html",
+            "./favicon.png",
+            "./offline-audio.js",
+            "Build/{{{ LOADER_FILENAME }}}",
+            "Build/{{{ FRAMEWORK_FILENAME }}}"
+          ];
+#if PROGRESSIVE_ASSET_LOADING
+          buildUrlsToWarm = buildUrlsToWarm.concat({{{ JSON.stringify(PRIMARY_DATA_FILES) }}} || []);
+#else
+          buildUrlsToWarm.push("Build/{{{ DATA_FILENAME }}}");
+#endif
+#if USE_WASM
+          buildUrlsToWarm.push("Build/{{{ CODE_FILENAME }}}");
+#endif
+
+          function warmBuildCache() {
+            if (!("caches" in window)) return;
+            caches.open("hypa-webgl-build-v1").then(function (cache) {
+              return Promise.all(buildUrlsToWarm.map(function (u) {
+                return cache.match(u).then(function (hit) {
+                  if (hit) return;
+                  return fetch(u).then(function (res) {
+                    if (res && res.status === 200) return cache.put(u, res);
+                  }).catch(function () {});
+                });
+              }));
+            }).catch(function () {});
+          }
+
           swRegistrationPromise = new Promise(function (resolve) {
             window.addEventListener("load", function () {
-              navigator.serviceWorker.register("./sw.js").then(resolve).catch(function (err) {
+              navigator.serviceWorker.register("./sw.js").then(function (reg) {
+                warmBuildCache();
+                resolve(reg);
+              }).catch(function (err) {
                 console.warn("[HypaOffline] Service worker registration failed:", err);
                 resolve(null);
               });

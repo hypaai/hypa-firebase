@@ -119,9 +119,9 @@ extern "C" void UnitySendMessage(const char* obj, const char* method, const char
 
     NSError* sessionError = nil;
     AVAudioSession* audioSession = [AVAudioSession sharedInstance];
-    [audioSession setCategory:AVAudioSessionCategoryRecord
+    [audioSession setCategory:AVAudioSessionCategoryPlayAndRecord
                          mode:AVAudioSessionModeMeasurement
-                      options:AVAudioSessionCategoryOptionDuckOthers
+                      options:AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionDuckOthers
                         error:&sessionError];
     if (!sessionError) {
         [audioSession setActive:YES

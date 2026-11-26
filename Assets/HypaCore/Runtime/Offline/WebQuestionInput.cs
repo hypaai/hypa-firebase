@@ -112,13 +112,18 @@ namespace HypaCore.Offline
 
         public void OnWebQuestionSubmitted(string text)
         {
+            WebGLInput.captureAllKeyboardInput = true;
             var cb = _onSubmit;
             _onSubmit = null;
             var trimmed = text?.Trim();
             if (!string.IsNullOrEmpty(trimmed)) cb?.Invoke(trimmed);
         }
 
-        public void OnWebQuestionCancelled(string _) => _onSubmit = null;
+        public void OnWebQuestionCancelled(string _)
+        {
+            WebGLInput.captureAllKeyboardInput = true;
+            _onSubmit = null;
+        }
     }
 
     /// <summary>WebGL implementation backed by <c>Assets/Plugins/WebGL/HypaWebQuestionInput.jslib</c>.</summary>
@@ -134,6 +139,7 @@ namespace HypaCore.Offline
 
         public void Show(string placeholder, Action<string> onSubmit)
         {
+            WebGLInput.captureAllKeyboardInput = false;
             var runner = WebQuestionInputRunner.Ensure();
             runner.Bind(onSubmit);
             HypaWebQuestionInput_Show(WebQuestionInputRunner.ObjectName, placeholder ?? "Ask the storyteller…");
@@ -141,6 +147,7 @@ namespace HypaCore.Offline
 
         public void Hide()
         {
+            WebGLInput.captureAllKeyboardInput = true;
             WebQuestionInputRunner.Ensure().Clear();
             HypaWebQuestionInput_Hide();
         }

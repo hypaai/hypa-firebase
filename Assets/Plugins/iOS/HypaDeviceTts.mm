@@ -7,6 +7,7 @@ extern "C" void UnitySendMessage(const char* obj, const char* method, const char
 @property (nonatomic, strong) AVSpeechSynthesizer *synthesizer;
 @property (nonatomic, copy) NSString *callbackObject;
 @property (nonatomic, copy) NSString *currentUtteranceId;
+@property (nonatomic, weak) AVSpeechUtterance *currentUtterance;
 @end
 
 @implementation HypaDeviceTtsBridge
@@ -56,6 +57,7 @@ extern "C" void UnitySendMessage(const char* obj, const char* method, const char
         if (voice) {
             utterance.voice = voice;
         }
+        self.currentUtterance = utterance;
         [self.synthesizer speakUtterance:utterance];
     });
     return YES;
@@ -72,14 +74,19 @@ extern "C" void UnitySendMessage(const char* obj, const char* method, const char
 #pragma mark - AVSpeechSynthesizerDelegate
 
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didStartSpeechUtterance:(AVSpeechUtterance *)utterance {
+    if (utterance != self.currentUtterance) return;
     [self notify:@"OnTtsStart" payload:self.currentUtteranceId];
 }
 
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
+    if (utterance != self.currentUtterance) return;
+    self.currentUtterance = nil;
     [self notify:@"OnTtsDone" payload:self.currentUtteranceId];
 }
 
 - (void)speechSynthesizer:(AVSpeechSynthesizer *)synthesizer didCancelSpeechUtterance:(AVSpeechUtterance *)utterance {
+    if (utterance != self.currentUtterance) return;
+    self.currentUtterance = nil;
     [self notify:@"OnTtsDone" payload:self.currentUtteranceId];
 }
 
