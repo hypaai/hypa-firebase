@@ -5,95 +5,6 @@ using UnityEngine;
 
 namespace HypaStories
 {
-    public enum OfflineCardState
-    {
-        NotDownloaded,
-        Downloading,
-        Downloaded,
-        Failed,
-    }
-
-    /// <summary>
-    /// Procedural radial progress ring rendered into a small RGBA32 texture on a <see cref="KitIcon"/>,
-    /// so it uses the existing <c>HypaStories/UIIcon</c> shader and fades automatically with <see cref="KitGroup"/>.
-    /// </summary>
-    public sealed class OfflineProgressRing : MonoBehaviour
-    {
-        const int TexSize = 64;
-        KitIcon _icon;
-        Texture2D _tex;
-        Color32[] _pixels;
-        int _lastSteps = -1;
-
-        public void Init(KitIcon icon)
-        {
-            _icon = icon;
-            _tex = new Texture2D(TexSize, TexSize, TextureFormat.RGBA32, false)
-            {
-                name = "OfflineProgressRing",
-                wrapMode = TextureWrapMode.Clamp,
-                filterMode = FilterMode.Bilinear,
-            };
-            _pixels = new Color32[TexSize * TexSize];
-            SetProgress(0f);
-        }
-
-        public void SetProgress(float progress01)
-        {
-            if (_tex == null || _icon == null) return;
-            var clamped = Mathf.Clamp01(progress01);
-            var steps = Mathf.RoundToInt(clamped * 100f);
-            if (steps == _lastSteps) return;
-            _lastSteps = steps;
-
-            const float center = (TexSize - 1) * 0.5f;
-            const float outerR = TexSize * 0.45f;
-            const float innerR = TexSize * 0.29f;
-            const float aa = 1.25f;
-            var sweep = clamped * Mathf.PI * 2f;
-
-            var track = (Color32)new Color(KitTheme.Dim.r, KitTheme.Dim.g, KitTheme.Dim.b, 0.30f);
-            var fill = (Color32)KitTheme.Ember;
-
-            for (var y = 0; y < TexSize; y++)
-            {
-                var dy = y - center;
-                for (var x = 0; x < TexSize; x++)
-                {
-                    var dx = x - center;
-                    var r = Mathf.Sqrt(dx * dx + dy * dy);
-                    var ringA = Mathf.Clamp01((outerR - r) / aa) * Mathf.Clamp01((r - innerR) / aa);
-                    if (ringA <= 0.001f)
-                    {
-                        _pixels[y * TexSize + x] = new Color32(0, 0, 0, 0);
-                        continue;
-                    }
-
-                    // Clockwise from 12 o'clock (top = +y in Unity Texture2D)
-                    var angle = Mathf.Atan2(dx, dy);
-                    if (angle < 0f) angle += Mathf.PI * 2f;
-                    var filled = clamped >= 0.999f || (clamped > 0.001f && angle <= sweep);
-                    var src = filled ? fill : track;
-                    _pixels[y * TexSize + x] = new Color32(src.r, src.g, src.b, (byte)Mathf.RoundToInt(src.a * ringA));
-                }
-            }
-
-            _tex.SetPixels32(_pixels);
-            _tex.Apply(false, false);
-            _icon.Color = Color.white;
-            _icon.SetIcon(_tex);
-        }
-
-        void OnDestroy()
-        {
-            if (_tex != null)
-            {
-                if (Application.isPlaying) Destroy(_tex);
-                else DestroyImmediate(_tex);
-            }
-        }
-    }
-
     /// <summary>
     /// One story card (port of the prototype's card.js): the art quad with the card shader (ripples, parallax, sheen, tilt
     /// under the pinch ray), the eyebrow, title, description and its button, and the pinch target. Whoever owns the card
@@ -117,20 +28,7 @@ namespace HypaStories
         /// </summary>
         public Texture Picture;
 
-        /// <summary>Invoked when the user activates the card's "Make available offline" control.</summary>
-        public Action OnOfflineDownload;
-        public OfflineCardState OfflineState { get; private set; } = OfflineCardState.NotDownloaded;
-        public float OfflineProgress { get; private set; }
-        public bool IsOffline { get; private set; }
-
         readonly MaterialPropertyBlock _mpb = new MaterialPropertyBlock();
-        readonly GameObject _offlineRoot;
-        readonly KitButton _offlineButton;
-        readonly GameObject _progressBadge;
-        readonly OfflineProgressRing _progressRing;
-        readonly TextMeshPro _progressLabel;
-        readonly GameObject _readyBadge;
-        readonly GameObject _offlineHintBadge;
 
         static readonly int HoverId = Shader.PropertyToID("_Hover"), PressId = Shader.PropertyToID("_Press"), RevealId = Shader.PropertyToID("_Reveal"),
             DimId = Shader.PropertyToID("_Dim"), ThemeId = Shader.PropertyToID("_Theme"), PointerId = Shader.PropertyToID("_Pointer"),
@@ -144,12 +42,9 @@ namespace HypaStories
         /// <param name="action">The button's words ("Begin story").</param>
         /// <param name="onCard">A short pinch on the card itself.</param>
         /// <param name="onButton">The button pressed.</param>
-        /// <param name="onOfflineDownload">Optional callback for the card's offline download control. When null, the control starts hidden until configured.</param>
-        public StoryCard(Transform parent, StoryInfo st, Material cardMat, Mesh quad, string action, string icon, Action onCard, Action onButton,
-            Action onOfflineDownload = null)
+        public StoryCard(Transform parent, StoryInfo st, Material cardMat, Mesh quad, string action, string icon, Action onCard, Action onButton)
         {
             Story = st;
-            OnOfflineDownload = onOfflineDownload;
             Root = new GameObject("Card " + st.Id).transform;
             Root.SetParent(parent, false);
             var art = new GameObject("Art");
@@ -176,85 +71,8 @@ namespace HypaStories
             Kit.Text(text, st.Desc, 0.0165f, new Vector3(x0 + w / 2f, -0.18f, 0f), new Vector2(w, 0.08f), new Color(0.92f, 0.89f, 0.84f, 0.92f),
                 TextAlignmentOptions.TopLeft);
             Kit.Button(text, new Vector3(0f, -0.268f, -0.002f), new Vector2(0.21f, 0.056f), action, icon, KitStyle.Primary, onButton);
-
-            // Offline download control in the upper-right header area (clear of eyebrow/title/desc/Begin story).
-            _offlineRoot = new GameObject("OfflineControl");
-            _offlineRoot.transform.SetParent(text, false);
-            _offlineRoot.transform.localPosition = new Vector3(0f, 0.264f, -0.002f);
-
-            _offlineButton = Kit.Button(_offlineRoot.transform, new Vector3(0.058f, 0f, 0f), new Vector2(0.245f, 0.038f),
-                "Make available offline", "chevron-down", KitStyle.Ghost, () => OnOfflineDownload?.Invoke(), null, 0.0128f);
-            _offlineButton.Flat = true;
-
-            _progressBadge = new GameObject("OfflineProgress");
-            _progressBadge.transform.SetParent(_offlineRoot.transform, false);
-            _progressBadge.transform.localPosition = new Vector3(0.115f, 0f, 0f);
-            Kit.Panel(_progressBadge.transform, "bg", Vector3.zero, new Vector2(0.13f, 0.038f), 0.019f,
-                KitTheme.GlassTop, KitTheme.GlassBottom, new Color(KitTheme.Ember.r, KitTheme.Ember.g, KitTheme.Ember.b, 0.45f), 11, 0.18f);
-            var ringIcon = Kit.Icon(_progressBadge.transform, "", new Vector3(-0.038f, 0f, 0f), 0.026f, Color.white, 12);
-            _progressRing = ringIcon.gameObject.AddComponent<OfflineProgressRing>();
-            _progressRing.Init(ringIcon);
-            _progressLabel = Kit.Text(_progressBadge.transform, "0%", 0.013f, new Vector3(0.018f, 0f, 0f), new Vector2(0.075f, 0.034f),
-                KitTheme.Paper, TextAlignmentOptions.Center, KitFont.UiBold, 12, false);
-
-            _readyBadge = new GameObject("OfflineReady");
-            _readyBadge.transform.SetParent(_offlineRoot.transform, false);
-            _readyBadge.transform.localPosition = new Vector3(0.098f, 0f, 0f);
-            Kit.Panel(_readyBadge.transform, "bg", Vector3.zero, new Vector2(0.165f, 0.038f), 0.019f,
-                KitTheme.GlassTop, KitTheme.GlassBottom, new Color(KitTheme.Ember.r, KitTheme.Ember.g, KitTheme.Ember.b, 0.55f), 11, 0.18f);
-            Kit.Icon(_readyBadge.transform, "check", new Vector3(-0.058f, 0f, 0f), 0.020f, KitTheme.Ember, 12);
-            Kit.Text(_readyBadge.transform, "Offline ready", 0.013f, new Vector3(0.014f, 0f, 0f), new Vector2(0.12f, 0.034f),
-                KitTheme.Paper, TextAlignmentOptions.Center, KitFont.UiBold, 12, false);
-
-            _offlineHintBadge = new GameObject("OfflineHint");
-            _offlineHintBadge.transform.SetParent(_offlineRoot.transform, false);
-            _offlineHintBadge.transform.localPosition = new Vector3(0.045f, 0f, 0f);
-            Kit.Panel(_offlineHintBadge.transform, "bg", Vector3.zero, new Vector2(0.27f, 0.036f), 0.018f,
-                KitTheme.GlassTop, KitTheme.GlassBottom, KitTheme.Hairline, 11, 0.15f);
-            Kit.Text(_offlineHintBadge.transform, "Download for offline voice", 0.0125f, Vector3.zero, new Vector2(0.25f, 0.032f),
-                KitTheme.Dim, TextAlignmentOptions.Center, KitFont.Ui, 12, false);
-
             Text = text.gameObject.AddComponent<KitGroup>();
             Text.Refresh();
-
-            _offlineRoot.SetActive(onOfflineDownload != null);
-            ApplyOfflineVisuals();
-        }
-
-        /// <summary>Updates the card's offline badge/button state.</summary>
-        public void SetOfflineState(OfflineCardState state, float progress, bool isOffline)
-        {
-            OfflineState = state;
-            OfflineProgress = Mathf.Clamp01(progress);
-            IsOffline = isOffline;
-            if (_offlineRoot != null) _offlineRoot.SetActive(true);
-            ApplyOfflineVisuals();
-        }
-
-        void ApplyOfflineVisuals()
-        {
-            if (_offlineRoot == null) return;
-            var showProgress = OfflineState == OfflineCardState.Downloading;
-            var showReady = OfflineState == OfflineCardState.Downloaded;
-            var showOfflineHint = !showProgress && !showReady && IsOffline;
-            var showButton = !showProgress && !showReady && !IsOffline;
-
-            _offlineButton.gameObject.SetActive(showButton);
-            _progressBadge.SetActive(showProgress);
-            _readyBadge.SetActive(showReady);
-            _offlineHintBadge.SetActive(showOfflineHint);
-
-            if (showButton)
-            {
-                var failed = OfflineState == OfflineCardState.Failed;
-                _offlineButton.SetLabel(failed ? "Retry offline" : "Make available offline");
-                _offlineButton.SetIcon(failed ? "rotate-ccw" : "chevron-down");
-            }
-            else if (showProgress)
-            {
-                _progressRing.SetProgress(OfflineProgress);
-                _progressLabel.text = Mathf.RoundToInt(OfflineProgress * 100f) + "%";
-            }
         }
 
         /// <summary>0 = hidden (melted into its light), 1 = shown.</summary>

@@ -10,23 +10,12 @@ using UnityEngine;
 namespace HypaStories
 {
     /// <summary>
-    /// Persistent audio cache for story lines (wired to the offline audio store). Keeps raw audio bytes keyed by
-    /// story, language, line id, text, model, and voice so previously played or downloaded lines play offline.
-    /// </summary>
-    public interface IVoicePersistentCache
-    {
-        Task<(byte[] bytes, string mime)?> TryLoadAsync(string storyId, string langCode, string lineId, string text, string model, string voice, CancellationToken ct);
-        Task SaveAsync(string storyId, string langCode, string lineId, string text, string model, string voice, byte[] bytes, string mime, CancellationToken ct);
-    }
-
-    /// <summary>
-    /// The storyteller's voice, from his mouth: every line (narration, fillers, answers) through the Hypa TTS proxy (<c>/hypa/tts</c>),
-    /// in the story's voice for the language (<see cref="Voices"/>). Clips are checked in <see cref="PersistentCache"/> first, cached
-    /// for the session, and prefetched so the next line is usually ready before it is needed. Online fetches are saved back to
-    /// <see cref="PersistentCache"/> so played lines stay available offline. If that voice fails, the line tries the story's next voice
-    /// for the language, then Hypa's Auto voice. Auto's first pick in a language is kept for the rest of the story (<see cref="VoiceLock"/>),
-    /// so the voice never changes mid-story. Offline cache misses immediately play silently so subtitles never stall. <see cref="Level"/>
-    /// drives the lip sync.
+    /// The storyteller's voice, from his mouth: every line (narration, fillers, answers) through Hypa text_to_speech, in the story's
+    /// voice for the language (<see cref="Voices"/>). Clips are cached for the session and can be prefetched, so the next line is usually
+    /// ready before it is needed. If that voice fails, the line tries the story's next voice for the language, then Hypa's Auto voice.
+    /// Auto's first pick in a language is kept for the rest of the story (<see cref="VoiceLock"/>), so the voice never changes mid-story.
+    /// Without a key (or offline) a line is "spoken" silently for about as long as it would take, so the flow and subtitles still run. <see cref="Level"/> drives the
+    /// lip sync.
     /// </summary>
     public sealed class StoryVoice : MonoBehaviour, IStorySpeech
     {
@@ -37,7 +26,6 @@ namespace HypaStories
         readonly VoiceLock _lock = new VoiceLock();
         readonly CancellationTokenSource _life = new CancellationTokenSource();
         readonly float[] _buf = new float[256];
-        HypaProxyClient _proxy;
         /// <summary>Failures already logged (voice / language / error), so each shows once instead of once per line.</summary>
         readonly HashSet<string> _logged = new HashSet<string>();
         /// <summary>Voice locks already logged this story, so each shows once.</summary>
@@ -50,23 +38,9 @@ namespace HypaStories
         /// <summary>Loudness of whatever the storyteller is saying, 0..1.</summary>
         public float Level { get; private set; }
         public bool IsSpeaking => _fake || (_speech != null && _speech.isPlaying);
-        public bool TtsAvailable => TtsHandler != null || _proxy != null || HypaConfig.Current.HasProxy;
+        public bool TtsAvailable => HypaConfig.Current.HasProxy;
         /// <summary>The story's voices for a language code, best first (see <see cref="StoryInfo.VoicesFor"/>). Null or empty = Auto.</summary>
         public Func<string, VoiceOption[]> Voices { get; set; }
-        /// <summary>Current story id, used to scope persistent cache lookups and saves.</summary>
-        public string StoryId { get; set; }
-        /// <summary>Optional persistent cache checked before calling <c>/hypa/tts</c> and populated on every online fetch.</summary>
-        public IVoicePersistentCache PersistentCache { get; set; }
-        /// <summary>Optional offline predicate (for tests); defaults to <see cref="Application.internetReachability"/>.</summary>
-        public Func<bool> IsOffline { get; set; }
-        /// <summary>Optional proxy client override (defaults to <see cref="HypaProxyClient.FromConfig"/>).</summary>
-        public HypaProxyClient ProxyClient { get => _proxy; set => _proxy = value; }
-        /// <summary>Optional TTS request handler override for tests.</summary>
-        public Func<TtsRequest, CancellationToken, Task<TtsResponse>> TtsHandler { get; set; }
-        /// <summary>Optional signed-URL downloader override for tests; defaults to <see cref="HypaHttp.GetBytesAsync"/>.</summary>
-        public Func<string, CancellationToken, Task<byte[]>> DownloadAudioBytes { get; set; }
-
-        bool OfflineNow => IsOffline != null ? IsOffline() : Application.internetReachability == NetworkReachability.NotReachable;
 
         public void Init(Transform mouth)
         {
@@ -115,43 +89,32 @@ namespace HypaStories
             _locked.Clear();
         }
 
-        /// <summary>Locks the voice for a language in this session (e.g. from a known preference or test setup).</summary>
-        public void LockVoice(string langCode, VoiceOption voice) => _lock.Lock(langCode, voice);
-
-        /// <summary>The voice currently locked for <paramref name="langCode"/>, or null.</summary>
-        public VoiceOption LockedVoiceFor(string langCode) => _lock.PickFor(langCode);
-
         /// <summary>Warm the cache for a line that will be needed soon (next narration line, filler lines).</summary>
-        public void Prefetch(string text, StoryLanguage language, string lineId = null)
+        public void Prefetch(string text, StoryLanguage language)
         {
-            if (string.IsNullOrWhiteSpace(text)) return;
-            if (!TtsAvailable && PersistentCache == null) return;
-            if (OfflineNow && PersistentCache == null) return;
-            _ = Fetch(text, language, lineId);
+            if (TtsAvailable && !string.IsNullOrWhiteSpace(text)) _ = Fetch(text, language);
         }
 
-        string KeyFor(string text, StoryLanguage language, string lineId, out VoiceOption[] voices)
+        string KeyFor(string text, StoryLanguage language, out VoiceOption[] voices)
         {
             voices = Voices?.Invoke(language.Code) ?? new VoiceOption[0];
-            var locked = _lock.PickFor(language.Code);
-            var effective = voices.FirstOrDefault() ?? locked;
-            return (StoryId ?? "") + "|" + (lineId ?? "") + "|" + effective + "|" + language.HypaLabel + "|" + text;
+            return voices.FirstOrDefault() + "|" + language.HypaLabel + "|" + text;
         }
 
-        Task<AudioClip> Fetch(string text, StoryLanguage language, string lineId)
+        Task<AudioClip> Fetch(string text, StoryLanguage language)
         {
-            var key = KeyFor(text, language, lineId, out var voices);
+            var key = KeyFor(text, language, out var voices);
             // a fetch that failed, or came back with no sound, is asked again
             if (_cache.TryGetValue(key, out var t) && !t.IsFaulted && !t.IsCanceled && !(t.IsCompleted && t.Result == null)) return t;
             if (HypaTrace.Enabled) _started[key] = HypaTrace.Now;
-            return _cache[key] = FetchAsync(text, language, voices, lineId);
+            return _cache[key] = FetchAsync(text, language, voices);
         }
 
         /// <summary>For the debug panel: where a line's audio is (not asked / fetching for how long / ready / failed).</summary>
-        public string CacheState(string text, StoryLanguage language, string lineId = null)
+        public string CacheState(string text, StoryLanguage language)
         {
-            if (!TtsAvailable && PersistentCache == null) return "no key: silent";
-            var key = KeyFor(text, language, lineId, out _);
+            if (!TtsAvailable) return "no key: silent";
+            var key = KeyFor(text, language, out _);
             if (!_cache.TryGetValue(key, out var t)) return "not asked";
             var age = _started.TryGetValue(key, out var at) ? $" {HypaTrace.Now - at:0.0}s" : "";
             if (t.IsFaulted) return "failed: " + HypaTrace.Clip(t.Exception?.GetBaseException().Message, 60);
@@ -172,171 +135,26 @@ namespace HypaStories
         public string Speaking => _fake ? "silent line (no audio)"
             : _speech != null && _speech.isPlaying && _speech.clip != null ? $"clip {_speech.time:0.0} / {_speech.clip.length:0.0}s" : "quiet";
 
-        HypaProxyClient GetProxyClient()
+        async Task<AudioClip> FetchAsync(string text, StoryLanguage language, VoiceOption[] voices)
         {
-            if (_proxy != null) return _proxy;
-            if (!HypaConfig.Current.HasProxy)
-                throw new HypaException(HypaErrorKind.MissingConfiguration, "The Hypa proxy is not configured.");
-            return _proxy = HypaProxyClient.FromConfig();
-        }
-
-        async Task<HypaSpeech> CallProxyTtsAsync(string text, string label, string voice, string model, CancellationToken ct)
-        {
-            var req = new TtsRequest
-            {
-                text = text,
-                language = label,
-                voice = string.IsNullOrEmpty(voice) ? null : voice,
-                model = string.IsNullOrEmpty(model) ? null : model,
-#if UNITY_WEBGL && !UNITY_EDITOR
-                inline = true,
-#endif
-            };
-
-            TtsResponse res;
-            try
-            {
-                if (TtsHandler != null)
-                    res = await TtsHandler(req, ct);
-                else
-                    res = await GetProxyClient().TtsAsync(req, ct);
-            }
-            catch (HypaProxyException e)
-            {
-                throw e.ToHypaException();
-            }
-
-            if (res == null)
-                throw new HypaException(HypaErrorKind.InvalidResponse, "TTS proxy returned an empty response.");
-
-            byte[] bytes = null;
-            if (!string.IsNullOrEmpty(res.audioBase64))
-            {
-                try { bytes = Convert.FromBase64String(res.audioBase64); }
-                catch (FormatException e) { throw new HypaException(HypaErrorKind.InvalidResponse, "TTS proxy returned invalid base64 audio.", 0, null, e); }
-            }
-            else if (!string.IsNullOrEmpty(res.audioUrl))
-            {
-                var downloader = DownloadAudioBytes ?? HypaHttp.GetBytesAsync;
-                bytes = await downloader(res.audioUrl, ct);
-            }
-
-            if (bytes == null || bytes.Length == 0)
-                throw new HypaException(HypaErrorKind.InvalidResponse, "TTS proxy returned no audio.");
-
-            return new HypaSpeech
-            {
-                AudioUrl = res.audioUrl,
-                AudioBase64 = res.audioBase64,
-                AudioBytes = bytes,
-                Mime = res.mime,
-                SampleRate = res.sampleRate,
-                Provider = res.route?.provider,
-                Model = res.route?.model,
-                Voice = res.route?.voice,
-            };
-        }
-
-        async Task<(byte[] bytes, string mime, VoiceOption matchedVoice)?> TryLoadFromPersistentCacheAsync(
-            string text, StoryLanguage language, VoiceOption[] voices, string lineId)
-        {
-            if (PersistentCache == null) return null;
-
-            var candidates = new List<VoiceOption>();
-            if (voices.Length > 0)
-            {
-                foreach (var v in voices) candidates.Add(v);
-            }
-            else
-            {
-                candidates.Add(_lock.PickFor(language.Code)); // null before first lock, or the locked voice
-            }
-
-            foreach (var candidate in candidates)
-            {
-                try
-                {
-                    var hit = await PersistentCache.TryLoadAsync(
-                        StoryId, language.Code, lineId, text, candidate?.Model, candidate?.Voice, _life.Token);
-                    if (hit.HasValue && hit.Value.bytes != null && hit.Value.bytes.Length > 0)
-                        return (hit.Value.bytes, hit.Value.mime, candidate);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception e)
-                {
-                    Warn($"persistent audio cache read failed for {language.HypaLabel}: {e.Message}");
-                    return null;
-                }
-            }
-            return null;
-        }
-
-        async Task<AudioClip> FetchAsync(string text, StoryLanguage language, VoiceOption[] voices, string lineId)
-        {
-            var cached = await TryLoadFromPersistentCacheAsync(text, language, voices, lineId);
-            if (cached.HasValue)
-            {
-                if (cached.Value.matchedVoice != null)
-                {
-                    _lock.Lock(language.Code, cached.Value.matchedVoice);
-                    if (_locked.Add(language.Code + "|" + cached.Value.matchedVoice))
-                        Debug.Log($"Hypa Stories: {language.HypaLabel} voice locked to {cached.Value.matchedVoice} from cache.");
-                }
-                return await HypaAudioPlayer.LoadClipFromBytesAsync(cached.Value.bytes, cached.Value.mime, _life.Token);
-            }
-
-            // Cache miss while offline (or without a proxy): skip network and let PrepareAsync fall back to silent immediately.
-            if (OfflineNow || !TtsAvailable) return null;
-
             var label = language.HypaLabel;
             HypaSpeech speech = null;
-            VoiceOption requested = null;
             foreach (var voice in voices)
             {
-                try
-                {
-                    requested = voice;
-                    speech = await CallProxyTtsAsync(text, label, voice.Voice, voice.Model, _life.Token);
-                    _lock.Lock(language.Code, VoiceLock.Pick(speech) ?? voice);
-                    break;
-                }
+                try { speech = await Speak(text, label, voice.Voice, voice.Model); break; }
                 catch (HypaException e) when (e.Kind != HypaErrorKind.MissingConfiguration && e.Kind != HypaErrorKind.Unauthorized)
                 {
-                    if (OfflineNow || e.Kind == HypaErrorKind.Offline) return null;
                     Warn($"voice {voice} failed for {label} ({e.Message}); trying the next voice.");
                 }
             }
             if (speech == null)
             {
                 // Auto (pick = null) for the first line in the language, then the voice it picked.
-                speech = await _lock.SpeakAsync(language.Code, pick =>
-                {
-                    requested = pick;
-                    return CallProxyTtsAsync(text, label, pick?.Voice, pick?.Model, _life.Token);
-                });
+                speech = await _lock.SpeakAsync(language.Code, pick => Speak(text, label, pick?.Voice, pick?.Model));
                 var locked = _lock.PickFor(language.Code);
                 if (locked != null && _locked.Add(language.Code + "|" + locked)) Debug.Log($"Hypa Stories: {label} voice locked to {locked} for this story.");
             }
-
-            if (PersistentCache != null && speech?.AudioBytes != null && speech.AudioBytes.Length > 0)
-            {
-                var savedModel = !string.IsNullOrEmpty(speech.Provider) && !string.IsNullOrEmpty(speech.Model) && !speech.Model.Contains("/")
-                    ? speech.Provider + "/" + speech.Model
-                    : (!string.IsNullOrEmpty(speech.Model) ? speech.Model : requested?.Model);
-                var savedVoice = !string.IsNullOrEmpty(speech.Voice) ? speech.Voice : requested?.Voice;
-                try
-                {
-                    await PersistentCache.SaveAsync(
-                        StoryId, language.Code, lineId, text, savedModel, savedVoice, speech.AudioBytes, speech.Mime, _life.Token);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception e)
-                {
-                    Warn($"persistent audio cache save failed for {label}: {e.Message}");
-                }
-            }
-
-            return await HypaAudioPlayer.LoadClipFromBytesAsync(speech.AudioBytes, speech.Mime, _life.Token); // main thread: we were called from it
+            return await HypaAudioPlayer.LoadClipAsync(speech, _life.Token); // main thread: we were called from it
         }
 
         Task<HypaSpeech> Speak(string text, string language, string voice, string model)
@@ -350,34 +168,24 @@ namespace HypaStories
         /// <summary>A line with no audio, "spoken" for about as long as it would take to say.</summary>
         public static SpeechLine Silent(string text) => new SpeechLine { Text = text, Seconds = 0.25f + text.Length * 0.028f };
 
-        public Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct)
-            => PrepareAsync(text, language, ct, null);
-
-        public async Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct, string lineId)
+        public async Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct)
         {
-            if (!TtsAvailable && PersistentCache == null) return Silent(text);
+            if (!TtsAvailable) return Silent(text);
             try
             {
-                var clip = await WithCancellation(Fetch(text, language, lineId), ct);
+                var clip = await WithCancellation(Fetch(text, language), ct);
                 return clip != null ? new SpeechLine { Text = text, Clip = clip, Seconds = clip.length } : Silent(text);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception first)
             {
-                if (OfflineNow || (first is HypaException he && he.Kind == HypaErrorKind.Offline))
-                {
-                    if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} offline cache miss: plays silently");
-                    return Silent(text);
-                }
-
                 if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} line failed ({first.GetBaseException().Message}); retrying in {RetryMs / 1000f:0.0}s");
                 // once more (a failed fetch isn't kept in the cache, so this asks again) before the line plays silently; after a
                 // pause, since an instant retry of a busy or rate-limited service fails the same way
                 try
                 {
                     await HypaAsync.Delay(RetryMs, ct);
-                    if (OfflineNow) return Silent(text);
-                    var clip = await WithCancellation(Fetch(text, language, lineId), ct);
+                    var clip = await WithCancellation(Fetch(text, language), ct);
                     if (clip != null) return new SpeechLine { Text = text, Clip = clip, Seconds = clip.length };
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -457,13 +265,6 @@ namespace HypaStories
         /// <summary>The voice locked for a language code, or null before Auto has picked.</summary>
         public VoiceOption PickFor(string lang)
             => _picks.TryGetValue(lang, out var t) && t.Status == TaskStatus.RanToCompletion ? t.Result : null;
-
-        /// <summary>Locks <paramref name="lang"/> to <paramref name="voice"/> for the current session.</summary>
-        public void Lock(string lang, VoiceOption voice)
-        {
-            if (string.IsNullOrEmpty(lang) || voice == null || string.IsNullOrEmpty(voice.Model) || string.IsNullOrEmpty(voice.Voice)) return;
-            _picks[lang] = Task.FromResult(voice);
-        }
 
         public void Reset() => _picks = new Dictionary<string, Task<VoiceOption>>();
 

@@ -55,10 +55,7 @@ namespace HypaStories
         StoryAudio _audio;
         StoryVoice _voice;
         MicListener _mic;
-        OfflineAudioStoreAdapter _offlineAdapter;
-        StoryOfflineDownloader _offlineDownloader;
         OfflineBannerView _offlineBanner;
-        OfflineSettingsView _offlineSettings;
         OfflineAnswerSpeech _answerSpeech;
         HybridListener _hybridListener;
         SplashView _splash;
@@ -144,12 +141,8 @@ namespace HypaStories
             _world = new GameObject("Hypa Stories World").transform;
             _camp = _world.gameObject.AddComponent<CampWorld>();
             _camp.Build(assets); // built at the origin, then moved under the viewer (prop sizing reads world bounds)
-            _offlineAdapter = new OfflineAudioStoreAdapter();
-            _offlineDownloader = new StoryOfflineDownloader(_offlineAdapter, new ProxyOfflineTtsClient());
             _voice = gameObject.AddComponent<StoryVoice>();
             _voice.Init(_camp.Teller.Mouth);
-            _voice.PersistentCache = _offlineAdapter;
-            _voice.IsOffline = () => !NetworkMonitor.Current.IsOnline;
             _audio = gameObject.AddComponent<StoryAudio>();
             _audio.Init(assets, _camp.Fire.Root, () => _voice.IsSpeaking || (_answerSpeech != null && _answerSpeech.IsSpeaking) || (_hut != null && _hut.DuckAmbience));
             _mic = gameObject.AddComponent<MicListener>();
@@ -164,13 +157,10 @@ namespace HypaStories
             _splash = new SplashView(_world, _ui, _camp.Fire.Root, assets.logo, () => OpenStories(false), on => _portalHover = on,
                 HypaShell.Instance != null ? (System.Action)(() => HypaShell.Instance.ExitToHome()) : null,
                 () => Places.GoTo(PlaceIds.Hut), () => Places.GoTo(PlaceIds.Gathering), EditProfile);
-            _list = new StoryListView(_ui, assets, Play, () => Go(Screen.Splash), ToggleSound, PickLanguage,
-                _offlineDownloader, () => !NetworkMonitor.Current.IsOnline, OpenOfflineSettings);
+            _list = new StoryListView(_ui, assets, Play, () => Go(Screen.Splash), ToggleSound, PickLanguage);
             _player = new PlayerView(_ui, () => _story.Jump(-1), () => _story.TogglePause(), () => _story.Jump(1),
                 OpenTry, CornerTap, ExitPlay, ToggleSound, q => _ask.SubmitText(q), ToggleRoom);
             _offlineBanner = new OfflineBannerView(_ui, NetworkMonitor.Current);
-            _offlineSettings = new OfflineSettingsView(_ui, _offlineAdapter, CloseOfflineSettings);
-            NetworkMonitor.Current.OnlineChanged += OnOnlineChanged;
             // DEBUG=true in .env only: otherwise the panel is never made and no call is recorded
             if (HypaConfig.Current.DebugMode)
             {
@@ -674,29 +664,6 @@ namespace HypaStories
                 webInput?.Hide();
         }
 
-        void OpenOfflineSettings()
-        {
-            if (_offlineSettings == null || _offlineSettings.IsOpen || _busy) return;
-            _audio.Tap();
-            if (_list != null) _list.Root.gameObject.SetActive(false);
-            _offlineSettings.Open();
-        }
-
-        void CloseOfflineSettings()
-        {
-            if (_screen == Screen.List && _list != null)
-            {
-                _list.Root.gameObject.SetActive(true);
-                _list.Follow.Snap();
-                _list.RefreshStorageStates();
-            }
-        }
-
-        void OnOnlineChanged(bool online)
-        {
-            _list?.RefreshOfflineStates();
-        }
-
         // ---------- Try Hypa ----------
 
         /// <summary>The corner button: speak while translating, otherwise Ask.</summary>
@@ -926,10 +893,8 @@ namespace HypaStories
 
         void OnDestroy()
         {
-            NetworkMonitor.Current.OnlineChanged -= OnOnlineChanged;
             WebQuestionInput.Current?.Hide();
             _offlineBanner?.Dispose();
-            _offlineSettings?.Dispose();
             Places.Leaving -= OnLeavingPlace;
             Places.Arrived -= OnArrivedPlace;
             if (Places.InCamp == (System.Func<string, bool>)HoldsPlace) { Places.InCamp = null; Places.TravelInCamp = null; }

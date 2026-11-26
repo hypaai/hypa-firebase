@@ -26,19 +26,13 @@ namespace HypaStories
         readonly Action<int> _begin;
         readonly Transform _chrome;
         readonly KitButton _sound;
-        StoryOfflineDownloader _offlineDownloader;
-        Func<bool> _isOffline;
-        StoryLanguage _language = StoryLanguages.All[0];
-        bool _offlineDirty;
-        bool _lastOffline;
         float _pos, _target;
 
         public int Index => Mathf.RoundToInt(_target);
         public int Count => _cards.Count;
         public StoryInfo StoryAt(int index) => _cards[index].Story;
 
-        public StoryListView(Transform uiRoot, StoryAssets a, Action<int> begin, Action back, Action toggleSound, Action<StoryLanguage> pickLanguage,
-            StoryOfflineDownloader offlineDownloader = null, Func<bool> isOffline = null, Action openSettings = null)
+        public StoryListView(Transform uiRoot, StoryAssets a, Action<int> begin, Action back, Action toggleSound, Action<StoryLanguage> pickLanguage)
         {
             _begin = begin;
             Root = new GameObject("Story List").transform;
@@ -51,15 +45,13 @@ namespace HypaStories
             for (var i = 0; i < StoryLibrary.All.Length; i++)
             {
                 StoryCard card = null;
-                var story = StoryLibrary.All[i];
-                card = new StoryCard(Root, story, cardMat, quad, "Begin story", "play",
+                card = new StoryCard(Root, StoryLibrary.All[i], cardMat, quad, "Begin story", "play",
                     () =>
                     {
                         var index = _cards.IndexOf(card);
                         if (index < 0) return;
                         if (Index == index) Begin(index); else Focus(index);
-                    }, () => Begin(_cards.IndexOf(card)),
-                    offlineDownloader != null ? (Action)(() => StartOfflineDownload(story)) : null);
+                    }, () => Begin(_cards.IndexOf(card)));
                 _catalog.Add(card);
             }
 
@@ -98,89 +90,11 @@ namespace HypaStories
             }
 
             Kit.Button(_chrome, new Vector3(-0.19f, -0.155f - extra, 0f), new Vector2(0.15f, 0.052f), "Back", "arrow-left", KitStyle.Ghost, back, null, 0.018f);
-            if (openSettings != null)
-                Kit.Button(_chrome, new Vector3(0.085f, -0.155f - extra, 0f), new Vector2(0.175f, 0.052f), "Storage", null, KitStyle.Ghost, openSettings, null, 0.017f);
             _sound = Kit.Button(_chrome, new Vector3(0.235f, -0.155f - extra, 0f), new Vector2(0.052f, 0.052f), null, "volume-2", KitStyle.Ghost, toggleSound);
             SetLanguage(StoryLanguages.Current);
             Chrome = _chrome.gameObject.AddComponent<KitGroup>();
             Chrome.Refresh();
             SetStories(StoryLibrary.Campfire);
-            if (offlineDownloader != null || isOffline != null)
-                SetOfflineDownloader(offlineDownloader, isOffline);
-        }
-
-        /// <summary>Attaches (or replaces) the offline downloader and connectivity check, wiring all story cards.</summary>
-        public void SetOfflineDownloader(StoryOfflineDownloader downloader, Func<bool> isOffline = null)
-        {
-            if (_offlineDownloader != null) _offlineDownloader.StateChanged -= OnOfflineStateChanged;
-            _offlineDownloader = downloader;
-            if (isOffline != null) _isOffline = isOffline;
-
-            foreach (var card in _catalog)
-            {
-                var story = card.Story;
-                card.OnOfflineDownload = _offlineDownloader != null ? (Action)(() => StartOfflineDownload(story)) : null;
-            }
-
-            if (_offlineDownloader != null) _offlineDownloader.StateChanged += OnOfflineStateChanged;
-            RefreshOfflineStates();
-            RefreshStorageStates(_language);
-        }
-
-        /// <summary>Refreshes every story card's offline badge/button for the active language.</summary>
-        public void RefreshOfflineStates()
-        {
-            _offlineDirty = false;
-            if (_offlineDownloader == null && _isOffline == null) return;
-            var offline = IsOfflineNow();
-            _lastOffline = offline;
-            var langCode = _language?.Code ?? "en";
-            foreach (var card in _catalog)
-            {
-                var state = _offlineDownloader != null
-                    ? _offlineDownloader.GetState(card.Story.Id, langCode)
-                    : OfflineDownloadState.NotDownloaded;
-                card.SetOfflineState(MapOfflineState(state.Status), state.Progress, offline);
-            }
-        }
-
-        bool IsOfflineNow() => _isOffline != null ? _isOffline() : Application.internetReachability == NetworkReachability.NotReachable;
-
-        void StartOfflineDownload(StoryInfo story)
-        {
-            if (_offlineDownloader == null || story == null || _language == null || IsOfflineNow()) return;
-            _ = _offlineDownloader.DownloadAsync(story, _language);
-        }
-
-        void OnOfflineStateChanged(string storyId, string langCode, OfflineDownloadState state)
-        {
-            if (_language == null || !string.Equals(langCode, _language.Code, StringComparison.Ordinal)) return;
-            _offlineDirty = true;
-        }
-
-        /// <summary>Re-queries persistent offline storage for the active language and updates card badges.</summary>
-        public void RefreshStorageStates() => RefreshStorageStates(_language);
-
-        async void RefreshStorageStates(StoryLanguage lang)
-        {
-            if (_offlineDownloader == null || lang == null) return;
-            foreach (var card in _catalog)
-            {
-                try { await _offlineDownloader.RefreshStatusAsync(card.Story.Id, lang.Code); }
-                catch { }
-            }
-            _offlineDirty = true;
-        }
-
-        static OfflineCardState MapOfflineState(OfflineDownloadStatus status)
-        {
-            switch (status)
-            {
-                case OfflineDownloadStatus.Downloading: return OfflineCardState.Downloading;
-                case OfflineDownloadStatus.Downloaded: return OfflineCardState.Downloaded;
-                case OfflineDownloadStatus.Failed: return OfflineCardState.Failed;
-                default: return OfflineCardState.NotDownloaded;
-            }
         }
 
         /// <summary>Reuse the same cards and controls for a place's stories. Hidden cards and dots cannot receive pinches.</summary>
@@ -215,10 +129,7 @@ namespace HypaStories
 
         public void SetLanguage(StoryLanguage current)
         {
-            _language = current ?? StoryLanguages.All[0];
-            foreach (var (lang, btn) in _chips) btn.Selected = lang == _language;
-            RefreshOfflineStates();
-            RefreshStorageStates(_language);
+            foreach (var (lang, btn) in _chips) btn.Selected = lang == current;
         }
 
         public void SetSound(bool muted) => _sound.SetIcon(muted ? "volume-x" : "volume-2");
@@ -246,8 +157,6 @@ namespace HypaStories
 
         public void Update(float dt)
         {
-            if (_offlineDirty || ((_offlineDownloader != null || _isOffline != null) && IsOfflineNow() != _lastOffline))
-                RefreshOfflineStates();
             if (!Root.gameObject.activeSelf) return;
             _pos += (_target - _pos) * (1f - Mathf.Exp(-8f * dt));
             Layout(dt, false);
