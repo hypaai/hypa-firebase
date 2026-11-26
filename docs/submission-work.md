@@ -76,3 +76,10 @@ Written against G01's interfaces, so it runs on the Fakes. The screens and devic
 - `functions/`: TypeScript, Node 22, Cloud Functions v2 (`us-central1`). `hypa` function with `/hypa/tts`, `/hypa/asr`, `/hypa/chat`, `/hypa/translate`; Firebase ID token and App Check verification; per-user and global daily quotas in Firestore with Remote Config limits; Hypa error mapping; key via Secret Manager only. `cleanupRooms` scheduled function. Unit tests with Vitest and `firebase-functions-test`.
 - `firebase.json`: `functions` block, `/hypa/**` Hosting rewrite, Functions emulator, Hosting emulator on 5002.
 - `docs/hypa-proxy.md`: contract, limits, secrets, runbook.
+
+## G12 (HYP-207), scope 1: Offline story downloader and card UI
+
+- `StoryOfflineDownloader` (`Assets/HypaStories/Runtime/Offline/StoryOfflineDownloader.cs`): `IOfflineLineSink` storage interface (ready to plug into HypaCore's `IOfflineAudioStore`), `IOfflineTtsClient` with `ProxyOfflineTtsClient` (using `HypaProxyClient.FromConfig()` + `HypaHttp.GetBytesAsync`, `inline = true` on WebGL), full caption download with `0..1` progress reporting, voice-lock consistency with full re-download when the locked voice changes from a previous manifest, duplicate concurrent download prevention, and cancellation.
+- `StoryCard` (`Assets/HypaStories/Runtime/Ui/StoryCard.cs`): warm campfire `Kit` offline action control (`Make available offline`, procedural radial `OfflineProgressRing` + percentage, `Offline ready` checkmark badge, and `Download for offline voice` offline hint).
+- `StoryListView` (`Assets/HypaStories/Runtime/Ui/StoryListView.cs`): wired card offline download callbacks, live state updates, and language-change refresh.
+- Tests: 8 EditMode tests in `Assets/HypaStories/Tests/Editor/StoryOfflineDownloaderTests.cs` (all passing in Unity 6000.6.9f1 EditMode).
