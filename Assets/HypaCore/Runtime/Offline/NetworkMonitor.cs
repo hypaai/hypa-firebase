@@ -149,6 +149,9 @@ namespace HypaCore.Offline
 
         public static INetworkMonitor Current => _current ?? (_current = CreateDefault());
 
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void InitializeOnLoad() => _ = Current;
+
         /// <summary>Replaces <see cref="Current"/> (e.g. with a <see cref="FakeNetworkMonitor"/> in tests). Pass null to restore default.</summary>
         public static void Override(INetworkMonitor monitor) => _current = monitor;
 
