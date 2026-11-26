@@ -64,6 +64,48 @@
         error.textContent = "Hypa Stories could not start: " + message;
         error.style.display = "block";
       }
+
+      (function initOfflineSupport() {
+        var listeners = [];
+        var swRegistrationPromise = null;
+
+        function notifyConnectivity(online) {
+          window.dispatchEvent(new CustomEvent("hypa:connectivity", { detail: { online: online } }));
+          for (var i = 0; i < listeners.length; i++) {
+            try { listeners[i](online); } catch (_) {}
+          }
+        }
+
+        window.addEventListener("online", function () { notifyConnectivity(true); });
+        window.addEventListener("offline", function () { notifyConnectivity(false); });
+
+        if ("serviceWorker" in navigator) {
+          swRegistrationPromise = new Promise(function (resolve) {
+            window.addEventListener("load", function () {
+              navigator.serviceWorker.register("./sw.js").then(resolve).catch(function (err) {
+                console.warn("[HypaOffline] Service worker registration failed:", err);
+                resolve(null);
+              });
+            });
+          });
+        }
+
+        window.HypaOffline = Object.assign(window.HypaOffline || {}, {
+          audioCacheName: "hypa-offline-audio-v1",
+          isOnline: function () { return navigator.onLine !== false; },
+          onConnectivityChange: function (callback) {
+            if (typeof callback !== "function") return function () {};
+            listeners.push(callback);
+            return function () {
+              var idx = listeners.indexOf(callback);
+              if (idx !== -1) listeners.splice(idx, 1);
+            };
+          },
+          getServiceWorkerRegistration: function () {
+            return swRegistrationPromise || Promise.resolve(null);
+          },
+        });
+      })();
     </script>
   </body>
 </html>
