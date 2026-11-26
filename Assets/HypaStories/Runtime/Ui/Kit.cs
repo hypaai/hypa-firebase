@@ -108,8 +108,8 @@ namespace HypaStories
             if (tex == null) return;
             // A texture set only on a shared material's property block stays blank on the Quest,
             // so each icon keeps its own material with the PNG on it.
-            var mat = _r.material;
-            mat.mainTexture = tex;
+            var mat = Application.isPlaying ? _r.material : (_r.sharedMaterial != null ? _r.sharedMaterial = new Material(_r.sharedMaterial) : null);
+            if (mat != null) mat.mainTexture = tex;
             _m.SetTexture(TexId, tex);
             Apply();
         }

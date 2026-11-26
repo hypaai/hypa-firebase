@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using HypaCore;
+using HypaCore.Offline;
 using UnityEngine;
 
 namespace HypaStories
@@ -56,6 +57,12 @@ namespace HypaStories
         StoryAudio _audio;
         StoryVoice _voice;
         MicListener _mic;
+        OfflineAudioStoreAdapter _offlineAdapter;
+        StoryOfflineDownloader _offlineDownloader;
+        OfflineBannerView _offlineBanner;
+        OfflineSettingsView _offlineSettings;
+        OfflineAnswerSpeech _answerSpeech;
+        HybridListener _hybridListener;
         SplashView _splash;
         StoryListView _list;
         PlayerView _player;
@@ -138,10 +145,14 @@ namespace HypaStories
             _world = new GameObject("Hypa Stories World").transform;
             _camp = _world.gameObject.AddComponent<CampWorld>();
             _camp.Build(assets); // built at the origin, then moved under the viewer (prop sizing reads world bounds)
+            _offlineAdapter = new OfflineAudioStoreAdapter();
+            _offlineDownloader = new StoryOfflineDownloader(_offlineAdapter, new ProxyOfflineTtsClient());
             _voice = gameObject.AddComponent<StoryVoice>();
             _voice.Init(_camp.Teller.Mouth);
+            _voice.PersistentCache = _offlineAdapter;
+            _voice.IsOffline = () => !NetworkMonitor.Current.IsOnline;
             _audio = gameObject.AddComponent<StoryAudio>();
-            _audio.Init(assets, _camp.Fire.Root, () => _voice.IsSpeaking || (_hut != null && _hut.DuckAmbience));
+            _audio.Init(assets, _camp.Fire.Root, () => _voice.IsSpeaking || (_answerSpeech != null && _answerSpeech.IsSpeaking) || (_hut != null && _hut.DuckAmbience));
             _mic = gameObject.AddComponent<MicListener>();
             _story = new StoryPlayer(_voice);
             _story.Thunder += _audio.Thunder;
@@ -154,9 +165,13 @@ namespace HypaStories
             _splash = new SplashView(_world, _ui, _camp.Fire.Root, assets.logo, () => OpenStories(false), on => _portalHover = on,
                 HypaShell.Instance != null ? (System.Action)(() => HypaShell.Instance.ExitToHome()) : null,
                 () => Places.GoTo(PlaceIds.Hut), () => Places.GoTo(PlaceIds.Gathering), EditProfile);
-            _list = new StoryListView(_ui, assets, Play, () => Go(Screen.Splash), ToggleSound, PickLanguage);
+            _list = new StoryListView(_ui, assets, Play, () => Go(Screen.Splash), ToggleSound, PickLanguage,
+                _offlineDownloader, () => !NetworkMonitor.Current.IsOnline, OpenOfflineSettings);
             _player = new PlayerView(_ui, () => _story.Jump(-1), () => _story.TogglePause(), () => _story.Jump(1),
                 OpenTry, CornerTap, ExitPlay, ToggleSound, q => _ask.SubmitText(q), ToggleRoom);
+            _offlineBanner = new OfflineBannerView(_ui, NetworkMonitor.Current);
+            _offlineSettings = new OfflineSettingsView(_ui, _offlineAdapter, CloseOfflineSettings);
+            NetworkMonitor.Current.OnlineChanged += OnOnlineChanged;
             // DEBUG=true in .env only: otherwise the panel is never made and no call is recorded
             if (HypaConfig.Current.DebugMode)
             {
@@ -167,7 +182,9 @@ namespace HypaStories
             // stream-until-Done mode gave only silence there
             _tryFlow.LiveText = false;
             _try = new TryHypaView(_player.Body, _tryFlow, CloseTry);
-            _ask = new AskFlow(_story, _voice, _mic, qaMode == "chat" ? new ChatStoryQa() : (IStoryQa)new StubStoryQa { Mode = qaMode }, _player, () => _story.Language, OnAsking);
+            _hybridListener = new HybridListener(_mic, DeviceSpeechRecognizer.Current, () => NetworkMonitor.Current.IsOnline, WebQuestionInput.Current);
+            _answerSpeech = new OfflineAnswerSpeech(_voice, DeviceTts.Current, () => !NetworkMonitor.Current.IsOnline, _player.SetDeviceVoice);
+            _ask = new AskFlow(_story, _answerSpeech, _hybridListener, qaMode == "chat" ? new ChatStoryQa() : (IStoryQa)new StubStoryQa { Mode = qaMode }, _player, () => _story.Language, OnAsking);
             _ask.Logged += e => Debug.Log("Hypa Stories " + e);
 
             var prep = new GameObject("Preparing").transform;
@@ -648,6 +665,34 @@ namespace HypaStories
         {
             _audio.SetHold(on);
             _gatherTarget = on ? 1f : 0f; // fireflies draw in: the storyteller listens
+            var webInput = WebQuestionInput.Current;
+            if (on && !NetworkMonitor.Current.IsOnline && webInput != null && webInput.Supported)
+                webInput.Show("Ask a question…", q => _ask.SubmitText(q));
+            else if (!on)
+                webInput?.Hide();
+        }
+
+        void OpenOfflineSettings()
+        {
+            if (_offlineSettings == null || _offlineSettings.IsOpen || _busy) return;
+            _audio.Tap();
+            if (_list != null) _list.Root.gameObject.SetActive(false);
+            _offlineSettings.Open();
+        }
+
+        void CloseOfflineSettings()
+        {
+            if (_screen == Screen.List && _list != null)
+            {
+                _list.Root.gameObject.SetActive(true);
+                _list.Follow.Snap();
+                _list.RefreshOfflineStates();
+            }
+        }
+
+        void OnOnlineChanged(bool online)
+        {
+            _list?.RefreshOfflineStates();
         }
 
         // ---------- Try Hypa ----------
@@ -879,6 +924,10 @@ namespace HypaStories
 
         void OnDestroy()
         {
+            NetworkMonitor.Current.OnlineChanged -= OnOnlineChanged;
+            WebQuestionInput.Current?.Hide();
+            _offlineBanner?.Dispose();
+            _offlineSettings?.Dispose();
             Places.Leaving -= OnLeavingPlace;
             Places.Arrived -= OnArrivedPlace;
             if (Places.InCamp == (System.Func<string, bool>)HoldsPlace) { Places.InCamp = null; Places.TravelInCamp = null; }

@@ -86,7 +86,11 @@ namespace HypaStories
 
         void OnDestroy()
         {
-            if (_tex != null) Destroy(_tex);
+            if (_tex != null)
+            {
+                if (Application.isPlaying) Destroy(_tex);
+                else DestroyImmediate(_tex);
+            }
         }
     }
 

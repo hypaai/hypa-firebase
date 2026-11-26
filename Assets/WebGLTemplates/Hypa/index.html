@@ -26,10 +26,12 @@
       <div id="bar"><div id="fill"></div></div>
       <div id="error"></div>
     </div>
+    <script src="offline-audio.js"></script>
     <script src="Build/{{{ LOADER_FILENAME }}}"></script>
     <script>
       var canvas = document.querySelector("#unity-canvas");
       var loading = document.querySelector("#loading");
+      var unityInstanceRef = null;
       createUnityInstance(canvas, {
         arguments: [],
 #if PROGRESSIVE_ASSET_LOADING
@@ -53,9 +55,15 @@
         showBanner: function (message, type) { if (type === "error") showError(message); },
       }, function (progress) {
         document.querySelector("#fill").style.width = Math.round(progress * 100) + "%";
-      }).then(function () {
+      }).then(function (instance) {
+        unityInstanceRef = instance;
         loading.classList.add("done");
         canvas.focus();
+        try {
+          if (window.HypaOffline) {
+            instance.SendMessage("HypaNetworkMonitor", "OnBrowserOnline", window.HypaOffline.isOnline() ? "1" : "0");
+          }
+        } catch (_) {}
       }).catch(showError);
 
       function showError(message) {
@@ -71,6 +79,9 @@
 
         function notifyConnectivity(online) {
           window.dispatchEvent(new CustomEvent("hypa:connectivity", { detail: { online: online } }));
+          if (unityInstanceRef) {
+            try { unityInstanceRef.SendMessage("HypaNetworkMonitor", "OnBrowserOnline", online ? "1" : "0"); } catch (_) {}
+          }
           for (var i = 0; i < listeners.length; i++) {
             try { listeners[i](online); } catch (_) {}
           }

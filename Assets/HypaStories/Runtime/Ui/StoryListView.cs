@@ -38,7 +38,7 @@ namespace HypaStories
         public StoryInfo StoryAt(int index) => _cards[index].Story;
 
         public StoryListView(Transform uiRoot, StoryAssets a, Action<int> begin, Action back, Action toggleSound, Action<StoryLanguage> pickLanguage,
-            StoryOfflineDownloader offlineDownloader = null, Func<bool> isOffline = null)
+            StoryOfflineDownloader offlineDownloader = null, Func<bool> isOffline = null, Action openSettings = null)
         {
             _begin = begin;
             Root = new GameObject("Story List").transform;
@@ -98,6 +98,8 @@ namespace HypaStories
             }
 
             Kit.Button(_chrome, new Vector3(-0.19f, -0.155f - extra, 0f), new Vector2(0.15f, 0.052f), "Back", "arrow-left", KitStyle.Ghost, back, null, 0.018f);
+            if (openSettings != null)
+                Kit.Button(_chrome, new Vector3(0.085f, -0.155f - extra, 0f), new Vector2(0.175f, 0.052f), "Storage", null, KitStyle.Ghost, openSettings, null, 0.017f);
             _sound = Kit.Button(_chrome, new Vector3(0.235f, -0.155f - extra, 0f), new Vector2(0.052f, 0.052f), null, "volume-2", KitStyle.Ghost, toggleSound);
             SetLanguage(StoryLanguages.Current);
             Chrome = _chrome.gameObject.AddComponent<KitGroup>();
