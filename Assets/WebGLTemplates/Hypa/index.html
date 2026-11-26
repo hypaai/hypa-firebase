@@ -108,14 +108,27 @@
           buildUrlsToWarm.push("Build/{{{ CODE_FILENAME }}}");
 #endif
 
+          function normalizeForCache(res) {
+            if (!res.headers.has("content-encoding")) return Promise.resolve(res);
+            var headers = new Headers(res.headers);
+            headers.delete("content-encoding");
+            headers.delete("content-length");
+            headers.delete("transfer-encoding");
+            return res.arrayBuffer().then(function (buf) {
+              return new Response(buf, { status: res.status, statusText: res.statusText, headers: headers });
+            });
+          }
+
           function warmBuildCache() {
             if (!("caches" in window)) return;
-            caches.open("hypa-webgl-build-v1").then(function (cache) {
+            caches.open("hypa-webgl-build-v2").then(function (cache) {
               return Promise.all(buildUrlsToWarm.map(function (u) {
                 return cache.match(u).then(function (hit) {
                   if (hit) return;
                   return fetch(u).then(function (res) {
-                    if (res && res.status === 200) return cache.put(u, res);
+                    if (res && res.status === 200) {
+                      return normalizeForCache(res).then(function (clean) { return cache.put(u, clean); });
+                    }
                   }).catch(function () {});
                 });
               }));

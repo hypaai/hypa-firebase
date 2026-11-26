@@ -6,7 +6,7 @@
  */
 
 const BUILD_CACHE_PREFIX = "hypa-webgl-build-";
-const BUILD_CACHE_VERSION = "v1";
+const BUILD_CACHE_VERSION = "v2";
 const BUILD_CACHE_NAME = BUILD_CACHE_PREFIX + BUILD_CACHE_VERSION;
 const AUDIO_CACHE_NAME = "hypa-offline-audio-v1";
 
@@ -155,12 +155,29 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+async function normalizeForCache(response) {
+  if (!response.headers.has("content-encoding")) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  headers.delete("transfer-encoding");
+  const body = await response.arrayBuffer();
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: headers
+  });
+}
+
 async function handleNavigation(request) {
   const cache = await caches.open(BUILD_CACHE_NAME);
   try {
     const networkResponse = await fetch(request);
     if (isCacheableResponse(networkResponse)) {
-      await cache.put(request, networkResponse.clone());
+      const toCache = await normalizeForCache(networkResponse.clone());
+      await cache.put(request, toCache);
     }
     return networkResponse;
   } catch (err) {
@@ -184,7 +201,8 @@ async function handleBuildAsset(request) {
 
   const networkResponse = await fetch(request);
   if (isCacheableResponse(networkResponse)) {
-    await cache.put(request, networkResponse.clone());
+    const toCache = await normalizeForCache(networkResponse.clone());
+    await cache.put(request, toCache);
   }
   return networkResponse;
 }
