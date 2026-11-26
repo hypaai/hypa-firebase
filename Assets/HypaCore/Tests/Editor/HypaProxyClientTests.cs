@@ -173,5 +173,12 @@ namespace HypaCore.Tests
             var e = Assert.Throws<HypaException>(() => Run(client.SpeechAsync("Hi", "English", null, null, CancellationToken.None)));
             Assert.AreEqual(HypaErrorKind.RateLimited, e.Kind);
         }
+
+        [Test] public void WebGlProxyBaseUrl_PrefersSameOriginOverConfiguredHost()
+        {
+            Assert.AreEqual("http://localhost:5002", HypaConfig.ResolveWebGlProxyBaseUrl("https://hypa-firebase.web.app", "http://localhost:5002/index.html?foo=1"));
+            Assert.AreEqual("https://hypa-firebase.web.app", HypaConfig.ResolveWebGlProxyBaseUrl("https://other.example", "https://hypa-firebase.web.app/"));
+            Assert.AreEqual("https://hypa-firebase.web.app", HypaConfig.ResolveWebGlProxyBaseUrl("https://hypa-firebase.web.app", "file:///index.html"));
+        }
     }
 }

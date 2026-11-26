@@ -33,7 +33,9 @@
         var r = e && e.reason;
         var s = r && (r.stack || r.message || String(r)) || "";
         if ((r && r.name === "AbortError" && s.indexOf("firebase-firestore") !== -1)
-            || s.indexOf("reCAPTCHA") !== -1 || s.indexOf("recaptcha") !== -1) {
+            || s.indexOf("reCAPTCHA") !== -1 || s.indexOf("recaptcha") !== -1
+            || s.indexOf("chrome-extension://") !== -1
+            || (navigator.onLine === false && r && r.name === "TypeError" && s.indexOf("Failed to fetch") !== -1)) {
           console.warn("Hypa: ignored non-fatal browser rejection:", r);
           e.preventDefault();
           e.stopImmediatePropagation();

@@ -51,9 +51,7 @@ namespace HypaCore
             string debug = null;
             string authEmulatorUrl = null;
 #if UNITY_WEBGL && !UNITY_EDITOR
-            if (string.IsNullOrWhiteSpace(url) && Uri.TryCreate(Application.absoluteURL, UriKind.Absolute, out var page)
-                && (page.Scheme == "https" || (page.Scheme == "http" && page.IsLoopback)))
-                url = page.GetLeftPart(UriPartial.Authority);
+            url = ResolveWebGlProxyBaseUrl(url, Application.absoluteURL);
 #endif
             if (Application.isEditor)
             {
@@ -69,6 +67,19 @@ namespace HypaCore
                 }
             }
             return new HypaConfig(url, IsTrue(debug), authEmulatorUrl);
+        }
+
+        /// <summary>
+        /// On WebGL, Firebase Hosting rewrites <c>/hypa/**</c> on the same origin (both in production and in the local
+        /// Hosting emulator) without CORS headers. Always use the page's own origin when served over HTTPS or loopback
+        /// HTTP so <c>localhost</c> never makes a CORS-blocked cross-origin call to the deployed host.
+        /// </summary>
+        public static string ResolveWebGlProxyBaseUrl(string configuredUrl, string pageUrl)
+        {
+            if (Uri.TryCreate(pageUrl, UriKind.Absolute, out var page)
+                && (page.Scheme == "https" || (page.Scheme == "http" && page.IsLoopback)))
+                return page.GetLeftPart(UriPartial.Authority);
+            return configuredUrl;
         }
 
         /// <summary>true / 1 / yes / on, any case.</summary>
