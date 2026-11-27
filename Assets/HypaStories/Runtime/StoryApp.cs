@@ -55,7 +55,6 @@ namespace HypaStories
         StoryAudio _audio;
         StoryVoice _voice;
         MicListener _mic;
-        OfflineBannerView _offlineBanner;
         OfflineAnswerSpeech _answerSpeech;
         HybridListener _hybridListener;
         SplashView _splash;
@@ -160,7 +159,6 @@ namespace HypaStories
             _list = new StoryListView(_ui, assets, Play, () => Go(Screen.Splash), ToggleSound, PickLanguage);
             _player = new PlayerView(_ui, () => _story.Jump(-1), () => _story.TogglePause(), () => _story.Jump(1),
                 OpenTry, CornerTap, ExitPlay, ToggleSound, q => _ask.SubmitText(q), ToggleRoom);
-            _offlineBanner = new OfflineBannerView(_ui, NetworkMonitor.Current);
             // DEBUG=true in .env only: otherwise the panel is never made and no call is recorded
             if (HypaConfig.Current.DebugMode)
             {
@@ -887,7 +885,6 @@ namespace HypaStories
         void OnDestroy()
         {
             WebQuestionInput.Current?.Hide();
-            _offlineBanner?.Dispose();
             Places.Leaving -= OnLeavingPlace;
             Places.Arrived -= OnArrivedPlace;
             if (Places.InCamp == (System.Func<string, bool>)HoldsPlace) { Places.InCamp = null; Places.TravelInCamp = null; }
