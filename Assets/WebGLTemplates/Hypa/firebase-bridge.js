@@ -212,19 +212,99 @@ function checkOnDevice(response) {
   if (response.inferenceSource !== InferenceSource.ON_DEVICE) throw new BridgeError("not_on_device", "The answer did not come from the device.");
 }
 
+const NANO_FIRST_CHUNK_MS = 6000;
+
+function withTimeoutSignal(parentSignal, ms) {
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const onParent = () => ctrl.abort(parentSignal.reason);
+  if (parentSignal) {
+    if (parentSignal.aborted) ctrl.abort(parentSignal.reason);
+    else parentSignal.addEventListener("abort", onParent, { once: true });
+  }
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort(new BridgeError("timeout", "On-device model timed out."));
+  }, ms);
+  return {
+    signal: ctrl.signal,
+    didTimeout: () => timedOut,
+    clear: () => clearTimeout(timer),
+    dispose: () => {
+      clearTimeout(timer);
+      if (parentSignal) parentSignal.removeEventListener("abort", onParent);
+    },
+  };
+}
+
+async function generateNativeNano(prompt, parentSignal) {
+  const status = await nanoStatus();
+  if (status !== "available") throw new BridgeError("unavailable", "On-device model is " + status + ".");
+  const gate = withTimeoutSignal(parentSignal, NANO_FIRST_CHUNK_MS);
+  let session = null;
+  try {
+    session = await self.LanguageModel.create({ ...ON_DEVICE, signal: gate.signal });
+    const text = await session.prompt(prompt, { signal: gate.signal });
+    gate.clear();
+    return text || "";
+  } catch (e) {
+    if (gate.didTimeout()) throw new BridgeError("timeout", "On-device model timed out.");
+    console.warn("Hypa: on-device Nano generate failed:", e?.name || e?.code || e);
+    throw e instanceof BridgeError ? e : new BridgeError(e?.code || e?.name || "nano_error", String(e?.message || e));
+  } finally {
+    gate.dispose();
+    if (session && typeof session.destroy === "function") {
+      try { session.destroy(); } catch {}
+    }
+  }
+}
+
+async function streamNativeNano(prompt, emit, parentSignal) {
+  const status = await nanoStatus();
+  if (status !== "available") throw new BridgeError("unavailable", "On-device model is " + status + ".");
+  const gate = withTimeoutSignal(parentSignal, NANO_FIRST_CHUNK_MS);
+  let session = null;
+  let emitted = 0;
+  try {
+    session = await self.LanguageModel.create({ ...ON_DEVICE, signal: gate.signal });
+    const iterable = session.promptStreaming(prompt, { signal: gate.signal });
+    for await (const chunk of iterable) {
+      if (gate.signal.aborted) break;
+      const text = typeof chunk === "string" ? chunk : "";
+      if (text) {
+        if (emitted === 0) gate.clear();
+        emitted++;
+        emit(text);
+      }
+    }
+    if (gate.didTimeout() && emitted === 0) throw new BridgeError("timeout", "On-device model timed out.");
+    if (emitted === 0) throw new BridgeError("empty", "On-device model returned an empty answer.");
+    return null;
+  } catch (e) {
+    if (gate.didTimeout()) throw new BridgeError("timeout", "On-device model timed out.");
+    console.warn("Hypa: on-device Nano stream failed:", e?.name || e?.code || e);
+    throw e instanceof BridgeError ? e : new BridgeError(e?.code || e?.name || "nano_error", String(e?.message || e));
+  } finally {
+    gate.dispose();
+    if (session && typeof session.destroy === "function") {
+      try { session.destroy(); } catch {}
+    }
+  }
+}
+
 async function generate({ side, model, prompt }, { signal }) {
-  const m = side === "device" ? await readyNano() : cloudModel(model);
+  if (side === "device") return generateNativeNano(prompt, signal);
+  const m = cloudModel(model);
   const result = await m.generateContent(prompt, { signal });
-  if (side === "device") checkOnDevice(result.response);
   return result.response.text();
 }
 
 async function stream({ side, model, prompt }, { emit, signal }) {
-  const m = side === "device" ? await readyNano() : cloudModel(model);
+  if (side === "device") return streamNativeNano(prompt, emit, signal);
+  const m = cloudModel(model);
   const result = await m.generateContentStream(prompt, { signal });
   for await (const chunk of result.stream) {
     if (signal.aborted) break;
-    if (side === "device") checkOnDevice(chunk);
     const text = chunk.text();
     if (text) emit(text);
   }

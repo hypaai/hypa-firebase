@@ -15,6 +15,7 @@ namespace HypaStories
     {
         const int CloudMaxTokens = 30000, HypaMaxTokens = 1024;
         public int DeadlineMs = 25000;
+        public int OnDeviceTimeoutMs = 6000;
         public string Mode => "hybrid";
 
         public RouteDecision Last { get; private set; }
@@ -68,13 +69,14 @@ namespace HypaStories
             var tried = new HashSet<string>();
 
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            using (var stopDeadline = new CancellationTokenSource())
             {
-                deadline.CancelAfter(DeadlineMs);
+                _ = CancelAfterWebSafe(deadline, DeadlineMs, stopDeadline.Token);
                 void Say(string text, int i, bool last)
                 {
                     if (said == 0)
                     {
-                        deadline.CancelAfter(Timeout.Infinite);
+                        stopDeadline.Cancel();
                         Last = route with { LatencyMs = (int)(_clockMs() - started) };
                         Routed?.Invoke(Last);
                     }
@@ -85,39 +87,83 @@ namespace HypaStories
                 while (true)
                 {
                     tried.Add(Key(route));
-                    try
+                    var isDevice = OnTheDevice(route);
+                    using (var tierCts = isDevice ? CancellationTokenSource.CreateLinkedTokenSource(deadline.Token) : null)
+                    using (var stopTier = isDevice ? new CancellationTokenSource() : null)
                     {
-                        await Run(route, req, title, lang, ask, ctx, svc, Say, deadline.Token);
-                        Log(svc, route, lang, from, true, started);
-                        return;
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                    catch (OperationCanceledException) when (said == 0)
-                    {
-                        Log(svc, route, lang, from, false, started);
-                        throw new TimeoutException($"no answer within {DeadlineMs / 1000} s ({route.Chip()})");
-                    }
-                    catch (Exception e) when (said > 0)
-                    {
-                        Debug.LogWarning($"Hypa Stories: {route.Chip()} stopped mid-answer ({e.Message}).");
-                        Log(svc, route, lang, from, true, started);
-                        return;
-                    }
-                    catch (Exception e)
-                    {
-                        if (NetworkStatus.IsNetworkError(e)) { _unreachable(); ctx.Online = false; }
-                        var next = Next(route, ctx, e, lang.Name, tried, ask.NeedsTools, lang.Code);
-                        Debug.LogWarning($"Hypa Stories: {route.Chip()} couldn't answer ({e.Message}); {(next == null ? "no other way to answer" : "trying " + next.Chip())}.");
-                        if (next == null)
+                        if (isDevice) _ = CancelAfterWebSafe(tierCts, Math.Min(OnDeviceTimeoutMs, DeadlineMs), stopTier.Token);
+                        var runToken = isDevice ? tierCts.Token : deadline.Token;
+                        try
+                        {
+                            await Run(route, req, title, lang, ask, ctx, svc, (t, i, last) =>
+                            {
+                                if (said == 0) stopTier?.Cancel();
+                                Say(t, i, last);
+                            }, runToken);
+                            Log(svc, route, lang, from, true, started);
+                            return;
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                        catch (OperationCanceledException) when (isDevice && said == 0 && !deadline.IsCancellationRequested)
+                        {
+                            var timeoutEx = new TimeoutException($"on-device model timed out after {OnDeviceTimeoutMs / 1000} s");
+                            var next = Next(route, ctx, timeoutEx, lang.Name, tried, ask.NeedsTools, lang.Code);
+                            Debug.LogWarning($"Hypa Stories: {route.Chip()} couldn't answer ({timeoutEx.Message}); {(next == null ? "no other way to answer" : "trying " + next.Chip())}.");
+                            if (next == null)
+                            {
+                                Log(svc, route, lang, from, false, started);
+                                throw timeoutEx;
+                            }
+                            from ??= route.Route;
+                            route = next;
+                        }
+                        catch (OperationCanceledException) when (said == 0)
                         {
                             Log(svc, route, lang, from, false, started);
-                            throw;
+                            throw new TimeoutException($"no answer within {DeadlineMs / 1000} s ({route.Chip()})");
                         }
-                        from ??= route.Route;
-                        route = next;
+                        catch (Exception e) when (said > 0)
+                        {
+                            Debug.LogWarning($"Hypa Stories: {route.Chip()} stopped mid-answer ({e.Message}).");
+                            Log(svc, route, lang, from, true, started);
+                            return;
+                        }
+                        catch (Exception e)
+                        {
+                            if (NetworkStatus.IsNetworkError(e)) { _unreachable(); ctx.Online = false; }
+                            var next = Next(route, ctx, e, lang.Name, tried, ask.NeedsTools, lang.Code);
+                            Debug.LogWarning($"Hypa Stories: {route.Chip()} couldn't answer ({e.Message}); {(next == null ? "no other way to answer" : "trying " + next.Chip())}.");
+                            if (next == null)
+                            {
+                                Log(svc, route, lang, from, false, started);
+                                throw;
+                            }
+                            from ??= route.Route;
+                            route = next;
+                        }
+                        finally
+                        {
+                            stopTier?.Cancel();
+                        }
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// WebGL-safe replacement for <see cref="CancellationTokenSource.CancelAfter(int)"/> (which relies on
+        /// <c>System.Threading.Timer</c> and does not fire in single-threaded Unity WebGL).
+        /// </summary>
+        static async Task CancelAfterWebSafe(CancellationTokenSource target, int ms, CancellationToken stop)
+        {
+            if (ms <= 0 || ms == Timeout.Infinite) return;
+            try
+            {
+                await HypaAsync.Delay(ms, stop);
+                if (!stop.IsCancellationRequested) target.Cancel();
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
         }
 
         static string Key(RouteDecision d) => OnTheDevice(d) ? "device" : d.Route + "/" + d.Model;
