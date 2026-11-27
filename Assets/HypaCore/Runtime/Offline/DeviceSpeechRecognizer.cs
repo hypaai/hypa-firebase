@@ -8,12 +8,15 @@ using UnityEngine;
 namespace HypaCore.Offline
 {
     /// <summary>
-    /// On-device speech-to-text abstraction used when offline (Android SpeechRecognizer with EXTRA_PREFER_OFFLINE,
-    /// iOS SFSpeechRecognizer with requiresOnDeviceRecognition). Quest, WebGL, and the Editor default to unavailable.
+    /// On-device speech-to-text abstraction used as Tier 4 fallback when offline
+    /// (Android SpeechRecognizer with EXTRA_PREFER_OFFLINE, iOS SFSpeechRecognizer with requiresOnDeviceRecognition).
+    /// Strictly same-language: callers must check <see cref="SupportsLanguage"/> and never substitute another language.
+    /// Quest, WebGL, and the Editor default to unavailable.
     /// </summary>
     public interface IDeviceSpeechRecognizer
     {
         bool Available { get; }
+        bool SupportsLanguage(string bcp47Locale);
         Task<string> RecognizeOnceAsync(string bcp47Locale, Action<float> onLevel, Action<string> onPartial, CancellationToken ct);
         void Stop();
         void Cancel();
@@ -33,35 +36,60 @@ namespace HypaCore.Offline
         }
     }
 
-    /// <summary>Pure BCP-47 locale mapping for story language codes.</summary>
+    /// <summary>
+    /// Pure BCP-47 locale mapping for story language codes.
+    /// Never maps African or unknown languages to <c>en-US</c>: returns empty string when unsupported.
+    /// </summary>
     public static class DeviceSpeechLocale
     {
         public const string DefaultEnglish = "en-US";
 
-        static readonly Dictionary<string, string> Map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["en"] = "en-US",
-            ["fr"] = "fr-FR",
-            ["es"] = "es-ES",
-            ["sw"] = "sw-KE",
-            ["yo"] = "yo-NG",
-            ["ha"] = "ha-NG",
-            ["ig"] = "ig-NG",
-            ["pcm"] = "en-NG",
-        };
-
-        /// <summary>Maps a Hypa story language code (e.g. "yo", "pcm", "fr") to a BCP-47 locale.</summary>
+        /// <summary>Maps a Hypa story language code or label (e.g. "yo", "Yorùbá", "pcm", "fr") to its exact BCP-47 locale, or "" if unknown.</summary>
         public static string ForLanguageCode(string code)
         {
-            if (string.IsNullOrWhiteSpace(code)) return DefaultEnglish;
-            var trimmed = code.Trim();
-            return Map.TryGetValue(trimmed, out var locale) ? locale : DefaultEnglish;
+            if (string.IsNullOrWhiteSpace(code)) return "";
+            switch (code.Trim().ToLowerInvariant())
+            {
+                case "en":
+                case "english":
+                    return "en-US";
+                case "fr":
+                case "french":
+                case "français":
+                case "francais":
+                    return "fr-FR";
+                case "es":
+                case "spanish":
+                case "español":
+                case "espanol":
+                    return "es-ES";
+                case "sw":
+                case "swahili":
+                case "kiswahili":
+                    return "sw-KE";
+                case "ha":
+                case "hausa":
+                    return "ha-NG";
+                case "ig":
+                case "igbo":
+                    return "ig-NG";
+                case "yo":
+                case "yoruba":
+                case "yorùbá":
+                    return "yo-NG";
+                case "pcm":
+                case "pidgin":
+                case "nigerian pidgin":
+                    return "pcm-NG";
+                default:
+                    return "";
+            }
         }
 
-        /// <summary>True when <paramref name="bcp47Locale"/> is already English (e.g. "en-US", "en-NG", "en").</summary>
+        /// <summary>True when <paramref name="bcp47Locale"/> is English (e.g. "en-US", "en-NG", "en").</summary>
         public static bool IsEnglish(string bcp47Locale)
         {
-            if (string.IsNullOrWhiteSpace(bcp47Locale)) return true;
+            if (string.IsNullOrWhiteSpace(bcp47Locale)) return false;
             var trimmed = bcp47Locale.Trim();
             return string.Equals(trimmed, "en", StringComparison.OrdinalIgnoreCase)
                 || trimmed.StartsWith("en-", StringComparison.OrdinalIgnoreCase)
@@ -101,36 +129,14 @@ namespace HypaCore.Offline
             return new NoDeviceSpeechRecognizer();
 #endif
         }
-
-        /// <summary>
-        /// Runs one recognition attempt for <paramref name="bcp47Locale"/>. If it fails with
-        /// <see cref="DeviceSpeechLocaleUnavailableException"/> and the requested locale is not English,
-        /// automatically retries once with <see cref="DeviceSpeechLocale.DefaultEnglish"/> ("en-US").
-        /// </summary>
-        public static async Task<string> RecognizeWithEnglishFallbackAsync(
-            Func<string, Action<float>, Action<string>, CancellationToken, Task<string>> attempt,
-            string bcp47Locale,
-            Action<float> onLevel,
-            Action<string> onPartial,
-            CancellationToken ct)
-        {
-            if (attempt == null) throw new ArgumentNullException(nameof(attempt));
-            var locale = string.IsNullOrWhiteSpace(bcp47Locale) ? DeviceSpeechLocale.DefaultEnglish : bcp47Locale.Trim();
-            try
-            {
-                return await attempt(locale, onLevel, onPartial, ct);
-            }
-            catch (DeviceSpeechLocaleUnavailableException) when (!ct.IsCancellationRequested && !DeviceSpeechLocale.IsEnglish(locale))
-            {
-                return await attempt(DeviceSpeechLocale.DefaultEnglish, onLevel, onPartial, ct);
-            }
-        }
     }
 
     /// <summary>Default implementation for platforms without on-device speech recognition (Quest, WebGL, Editor).</summary>
     public sealed class NoDeviceSpeechRecognizer : IDeviceSpeechRecognizer
     {
         public bool Available => false;
+
+        public bool SupportsLanguage(string bcp47Locale) => false;
 
         public Task<string> RecognizeOnceAsync(string bcp47Locale, Action<float> onLevel, Action<string> onPartial, CancellationToken ct)
             => Task.FromException<string>(new InvalidOperationException("On-device speech recognition is not available on this platform."));
@@ -147,10 +153,13 @@ namespace HypaCore.Offline
         public int StopCount { get; private set; }
         public int CancelCount { get; private set; }
 
-        /// <summary>Locales that fail with <see cref="DeviceSpeechLocaleUnavailableException"/> (triggers en-US fallback).</summary>
+        /// <summary>Optional allow-list of supported BCP-47 locales. When null, any non-empty locale not in <see cref="UnsupportedLocales"/> is supported.</summary>
+        public HashSet<string> SupportedLocales { get; set; }
+
+        /// <summary>Locales that are unsupported and fail with <see cref="DeviceSpeechLocaleUnavailableException"/> (never falls back to English).</summary>
         public HashSet<string> UnsupportedLocales { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Optional custom handler per attempt (receives the effective locale after fallback retry).</summary>
+        /// <summary>Optional custom handler per attempt.</summary>
         public Func<string, Action<float>, Action<string>, CancellationToken, Task<string>> OnRecognize { get; set; }
 
         /// <summary>Default transcript returned when <see cref="OnRecognize"/> is not set.</summary>
@@ -162,19 +171,24 @@ namespace HypaCore.Offline
         /// <summary>Optional RMS levels emitted before returning <see cref="Transcript"/>.</summary>
         public float[] Levels { get; set; }
 
+        public bool SupportsLanguage(string bcp47Locale)
+        {
+            if (!Available || string.IsNullOrWhiteSpace(bcp47Locale)) return false;
+            var trimmed = bcp47Locale.Trim();
+            if (UnsupportedLocales.Contains(trimmed)) return false;
+            if (SupportedLocales != null) return SupportedLocales.Contains(trimmed);
+            return true;
+        }
+
         public Task<string> RecognizeOnceAsync(string bcp47Locale, Action<float> onLevel, Action<string> onPartial, CancellationToken ct)
         {
             if (!Available)
                 return Task.FromException<string>(new InvalidOperationException("On-device speech recognition is unavailable."));
 
-            return DeviceSpeechRecognizer.RecognizeWithEnglishFallbackAsync(AttemptAsync, bcp47Locale, onLevel, onPartial, ct);
-        }
-
-        Task<string> AttemptAsync(string locale, Action<float> onLevel, Action<string> onPartial, CancellationToken ct)
-        {
             ct.ThrowIfCancellationRequested();
+            var locale = bcp47Locale?.Trim() ?? "";
             RequestedLocales.Add(locale);
-            if (UnsupportedLocales.Contains(locale))
+            if (!SupportsLanguage(locale))
                 return Task.FromException<string>(new DeviceSpeechLocaleUnavailableException(locale, "language_unavailable"));
 
             if (OnRecognize != null)
@@ -278,12 +292,31 @@ namespace HypaCore.Offline
             }
         }
 
+        public bool SupportsLanguage(string bcp47Locale)
+        {
+            if (!Available || string.IsNullOrWhiteSpace(bcp47Locale)) return false;
+            try
+            {
+                using var plugin = new AndroidJavaClass(PluginClass);
+                return plugin.CallStatic<bool>("supportsLanguage", bcp47Locale.Trim());
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("Hypa Offline Speech (Android): supportsLanguage check failed: " + e.Message);
+                return false;
+            }
+        }
+
         public Task<string> RecognizeOnceAsync(string bcp47Locale, Action<float> onLevel, Action<string> onPartial, CancellationToken ct)
         {
             if (!Available)
                 return Task.FromException<string>(new InvalidOperationException("Android on-device speech recognition is not available."));
 
-            return DeviceSpeechRecognizer.RecognizeWithEnglishFallbackAsync(AttemptAsync, bcp47Locale, onLevel, onPartial, ct);
+            var locale = bcp47Locale?.Trim() ?? "";
+            if (!SupportsLanguage(locale))
+                return Task.FromException<string>(new DeviceSpeechLocaleUnavailableException(locale, "language_unavailable"));
+
+            return AttemptAsync(locale, onLevel, onPartial, ct);
         }
 
         Task<string> AttemptAsync(string locale, Action<float> onLevel, Action<string> onPartial, CancellationToken ct)
@@ -379,6 +412,9 @@ namespace HypaCore.Offline
         static extern bool HypaOfflineSpeech_IsAvailable();
 
         [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern int HypaOfflineSpeech_SupportsLanguage(string bcp47Locale);
+
+        [System.Runtime.InteropServices.DllImport("__Internal")]
         static extern void HypaOfflineSpeech_Start(string gameObjectName, string bcp47Locale);
 
         [System.Runtime.InteropServices.DllImport("__Internal")]
@@ -400,12 +436,27 @@ namespace HypaCore.Offline
             }
         }
 
+        public bool SupportsLanguage(string bcp47Locale)
+        {
+            if (!Available || string.IsNullOrWhiteSpace(bcp47Locale)) return false;
+            try { return HypaOfflineSpeech_SupportsLanguage(bcp47Locale.Trim()) != 0; }
+            catch (Exception e)
+            {
+                Debug.LogWarning("Hypa Offline Speech (iOS): supportsLanguage check failed: " + e.Message);
+                return false;
+            }
+        }
+
         public Task<string> RecognizeOnceAsync(string bcp47Locale, Action<float> onLevel, Action<string> onPartial, CancellationToken ct)
         {
             if (!Available)
                 return Task.FromException<string>(new InvalidOperationException("iOS on-device speech recognition is not available."));
 
-            return DeviceSpeechRecognizer.RecognizeWithEnglishFallbackAsync(AttemptAsync, bcp47Locale, onLevel, onPartial, ct);
+            var locale = bcp47Locale?.Trim() ?? "";
+            if (!SupportsLanguage(locale))
+                return Task.FromException<string>(new DeviceSpeechLocaleUnavailableException(locale, "language_unavailable"));
+
+            return AttemptAsync(locale, onLevel, onPartial, ct);
         }
 
         Task<string> AttemptAsync(string locale, Action<float> onLevel, Action<string> onPartial, CancellationToken ct)

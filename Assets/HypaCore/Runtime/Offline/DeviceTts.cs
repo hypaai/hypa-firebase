@@ -10,8 +10,9 @@ using System.Runtime.InteropServices;
 namespace HypaCore.Offline
 {
     /// <summary>
-    /// On-device text-to-speech used to speak offline answers without any network calls
+    /// On-device text-to-speech used as Tier 4 fallback when offline or when cloud TTS fails
     /// (Android TextToSpeech, iOS AVSpeechSynthesizer, Web speechSynthesis).
+    /// Strictly same-language: callers must check <see cref="SupportsLanguage"/> and never substitute another language.
     /// </summary>
     public interface IDeviceTts
     {
@@ -21,6 +22,9 @@ namespace HypaCore.Offline
         /// <summary>True while an utterance is actively being spoken.</summary>
         bool IsSpeaking { get; }
 
+        /// <summary>True only when the on-device TTS engine has a voice for <paramref name="bcp47Locale"/> (strict same-language).</summary>
+        bool SupportsLanguage(string bcp47Locale);
+
         /// <summary>Speaks <paramref name="text"/> in the requested BCP-47 locale, resolving when finished or stopped.</summary>
         Task SpeakAsync(string text, string bcp47Locale, CancellationToken ct);
 
@@ -29,8 +33,8 @@ namespace HypaCore.Offline
     }
 
     /// <summary>
-    /// Maps Hypa story language codes to BCP-47 locales for on-device TTS.
-    /// Per HYP-207, on-device answers for Nigerian languages are in English, so they map to <c>en-US</c>.
+    /// Maps Hypa story language codes to their exact BCP-47 locales for on-device TTS.
+    /// Never maps African or unknown languages to <c>en-US</c>: returns empty string when unsupported.
     /// </summary>
     public static class DeviceTtsLocale
     {
@@ -38,7 +42,7 @@ namespace HypaCore.Offline
 
         public static string ForLanguageCode(string code)
         {
-            if (string.IsNullOrWhiteSpace(code)) return Default;
+            if (string.IsNullOrWhiteSpace(code)) return "";
             switch (code.Trim().ToLowerInvariant())
             {
                 case "en":
@@ -46,24 +50,34 @@ namespace HypaCore.Offline
                     return "en-US";
                 case "fr":
                 case "french":
+                case "français":
+                case "francais":
                     return "fr-FR";
                 case "es":
                 case "spanish":
+                case "español":
+                case "espanol":
                     return "es-ES";
                 case "sw":
                 case "swahili":
+                case "kiswahili":
                     return "sw-KE";
-                case "yo":
-                case "yoruba":
                 case "ha":
                 case "hausa":
+                    return "ha-NG";
                 case "ig":
                 case "igbo":
+                    return "ig-NG";
+                case "yo":
+                case "yoruba":
+                case "yorùbá":
+                    return "yo-NG";
                 case "pcm":
                 case "pidgin":
-                    return Default;
+                case "nigerian pidgin":
+                    return "pcm-NG";
                 default:
-                    return Default;
+                    return "";
             }
         }
     }
@@ -97,6 +111,7 @@ namespace HypaCore.Offline
     {
         public bool Available => false;
         public bool IsSpeaking => false;
+        public bool SupportsLanguage(string bcp47Locale) => false;
 
         public Task SpeakAsync(string text, string bcp47Locale, CancellationToken ct)
         {
@@ -116,21 +131,43 @@ namespace HypaCore.Offline
         public bool Available { get; set; } = true;
         public bool IsSpeaking { get; private set; }
 
+        /// <summary>
+        /// BCP-47 locales supported by this fake device engine. Defaults to <c>en-US</c>, <c>fr-FR</c>, <c>es-ES</c>.
+        /// Set to <c>null</c> to treat any non-empty locale as supported.
+        /// </summary>
+        public HashSet<string> SupportedLocales { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "en-US",
+            "fr-FR",
+            "es-ES",
+        };
+
         /// <summary>When true (default), <see cref="SpeakAsync"/> completes immediately. Set false to hold in-flight until <see cref="CompleteCurrent"/> or <see cref="Stop"/>.</summary>
         public bool AutoComplete { get; set; } = true;
+
+        /// <summary>When set, <see cref="SpeakAsync"/> fails with this exception to simulate native TTS errors.</summary>
+        public Exception SpeakException { get; set; }
 
         public readonly List<(string Text, string Locale)> Spoken = new List<(string Text, string Locale)>();
         public int StopCount { get; private set; }
         public string LastText => Spoken.Count > 0 ? Spoken[Spoken.Count - 1].Text : null;
         public string LastLocale => Spoken.Count > 0 ? Spoken[Spoken.Count - 1].Locale : null;
 
+        public bool SupportsLanguage(string bcp47Locale)
+        {
+            if (!Available || string.IsNullOrWhiteSpace(bcp47Locale)) return false;
+            if (SupportedLocales == null) return true;
+            return SupportedLocales.Contains(bcp47Locale.Trim());
+        }
+
         public Task SpeakAsync(string text, string bcp47Locale, CancellationToken ct)
         {
             if (ct.IsCancellationRequested) return Task.FromCanceled(ct);
-            if (!Available) return Task.CompletedTask;
+            if (!Available || !SupportsLanguage(bcp47Locale)) return Task.CompletedTask;
+            if (SpeakException != null) return Task.FromException(SpeakException);
 
             FinishPending(false, default);
-            Spoken.Add((text ?? "", string.IsNullOrWhiteSpace(bcp47Locale) ? DeviceTtsLocale.Default : bcp47Locale));
+            Spoken.Add((text ?? "", bcp47Locale.Trim()));
 
             if (AutoComplete) return Task.CompletedTask;
 
@@ -254,6 +291,13 @@ namespace HypaCore.Offline
 
         public bool IsSpeaking => _pending != null && !_pending.Task.IsCompleted;
 
+        public bool SupportsLanguage(string bcp47Locale)
+        {
+            if (!_initAttempted || !Available || string.IsNullOrWhiteSpace(bcp47Locale)) return false;
+            try { return _java.CallStatic<bool>("supportsLanguage", bcp47Locale.Trim()); }
+            catch { return false; }
+        }
+
         public AndroidDeviceTts()
         {
             try
@@ -285,7 +329,11 @@ namespace HypaCore.Offline
         public Task SpeakAsync(string text, string bcp47Locale, CancellationToken ct)
         {
             if (ct.IsCancellationRequested) return Task.FromCanceled(ct);
-            if (!_initAttempted || !Available || string.IsNullOrWhiteSpace(text)) return Task.CompletedTask;
+            if (!_initAttempted || !Available || string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(bcp47Locale))
+                return Task.CompletedTask;
+
+            var locale = bcp47Locale.Trim();
+            if (!SupportsLanguage(locale)) return Task.CompletedTask;
 
             ResolveActive(false, default);
 
@@ -305,7 +353,6 @@ namespace HypaCore.Offline
 
             try
             {
-                var locale = string.IsNullOrWhiteSpace(bcp47Locale) ? DeviceTtsLocale.Default : bcp47Locale;
                 var started = _java.CallStatic<bool>("speak", id, text, locale);
                 if (!started) ResolveActive(false, default);
             }
@@ -363,6 +410,7 @@ namespace HypaCore.Offline
     {
         [DllImport("__Internal")] static extern void HypaDeviceTts_Init(string callbackObject);
         [DllImport("__Internal")] static extern bool HypaDeviceTts_IsAvailable();
+        [DllImport("__Internal")] static extern bool HypaDeviceTts_SupportsLanguage(string bcp47Locale);
         [DllImport("__Internal")] static extern bool HypaDeviceTts_Speak(string utteranceId, string text, string bcp47Locale);
         [DllImport("__Internal")] static extern void HypaDeviceTts_Stop();
 
@@ -383,6 +431,13 @@ namespace HypaCore.Offline
 
         public bool IsSpeaking => _pending != null && !_pending.Task.IsCompleted;
 
+        public bool SupportsLanguage(string bcp47Locale)
+        {
+            if (!Available || string.IsNullOrWhiteSpace(bcp47Locale)) return false;
+            try { return HypaDeviceTts_SupportsLanguage(bcp47Locale.Trim()); }
+            catch { return false; }
+        }
+
         public IosDeviceTts()
         {
             try
@@ -401,7 +456,11 @@ namespace HypaCore.Offline
         public Task SpeakAsync(string text, string bcp47Locale, CancellationToken ct)
         {
             if (ct.IsCancellationRequested) return Task.FromCanceled(ct);
-            if (!Available || string.IsNullOrWhiteSpace(text)) return Task.CompletedTask;
+            if (!Available || string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(bcp47Locale))
+                return Task.CompletedTask;
+
+            var locale = bcp47Locale.Trim();
+            if (!SupportsLanguage(locale)) return Task.CompletedTask;
 
             ResolveActive(false, default);
 
@@ -421,7 +480,6 @@ namespace HypaCore.Offline
 
             try
             {
-                var locale = string.IsNullOrWhiteSpace(bcp47Locale) ? DeviceTtsLocale.Default : bcp47Locale;
                 var started = HypaDeviceTts_Speak(id, text, locale);
                 if (!started) ResolveActive(false, default);
             }
@@ -476,6 +534,7 @@ namespace HypaCore.Offline
     {
         [DllImport("__Internal")] static extern void HypaDeviceTts_Init(string callbackObject);
         [DllImport("__Internal")] static extern int HypaDeviceTts_IsAvailable();
+        [DllImport("__Internal")] static extern int HypaDeviceTts_SupportsLanguage(string bcp47Locale);
         [DllImport("__Internal")] static extern int HypaDeviceTts_Speak(string utteranceId, string text, string bcp47Locale);
         [DllImport("__Internal")] static extern void HypaDeviceTts_Stop();
 
@@ -496,6 +555,13 @@ namespace HypaCore.Offline
 
         public bool IsSpeaking => _pending != null && !_pending.Task.IsCompleted;
 
+        public bool SupportsLanguage(string bcp47Locale)
+        {
+            if (!Available || string.IsNullOrWhiteSpace(bcp47Locale)) return false;
+            try { return HypaDeviceTts_SupportsLanguage(bcp47Locale.Trim()) != 0; }
+            catch { return false; }
+        }
+
         public WebDeviceTts()
         {
             try
@@ -514,7 +580,11 @@ namespace HypaCore.Offline
         public Task SpeakAsync(string text, string bcp47Locale, CancellationToken ct)
         {
             if (ct.IsCancellationRequested) return Task.FromCanceled(ct);
-            if (!Available || string.IsNullOrWhiteSpace(text)) return Task.CompletedTask;
+            if (!Available || string.IsNullOrWhiteSpace(text) || string.IsNullOrWhiteSpace(bcp47Locale))
+                return Task.CompletedTask;
+
+            var locale = bcp47Locale.Trim();
+            if (!SupportsLanguage(locale)) return Task.CompletedTask;
 
             ResolveActive(false, default);
 
@@ -534,7 +604,6 @@ namespace HypaCore.Offline
 
             try
             {
-                var locale = string.IsNullOrWhiteSpace(bcp47Locale) ? DeviceTtsLocale.Default : bcp47Locale;
                 var started = HypaDeviceTts_Speak(id, text, locale) != 0;
                 if (!started) ResolveActive(false, default);
             }

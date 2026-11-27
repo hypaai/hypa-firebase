@@ -69,7 +69,7 @@ namespace HypaCore.Tests
             var d = D(Answer("en"), Ctx(online: false));
             Assert.AreEqual(Route.Offline, d.Route);
             Assert.AreEqual("Offline · on device", d.Chip());
-            Assert.AreEqual(HybridRouter.OnDevice, D(Answer("yo"), Ctx(online: false)).Model, "offline, any language goes to the device");
+            Assert.AreEqual(HybridRouter.SavedAnswers, D(Answer("yo"), Ctx(online: false)).Model, "offline, non-on-device languages use saved answers");
             Assert.AreEqual(HybridRouter.SavedAnswers, D(Answer("en"), Ctx(online: false, status: "unavailable")).Model);
             Assert.AreEqual(HybridRouter.SavedAnswers, D(Answer("en"), Ctx(online: false, mode: AiMode.CloudOnly)).Model);
         }

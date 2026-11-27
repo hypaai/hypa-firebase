@@ -70,9 +70,9 @@ namespace HypaCore.Hybrid
             var fits = ask.PromptTokens <= ctx.MaxOnDeviceTokens;
 
             if (!ctx.Online)
-                return ctx.Mode != AiMode.CloudOnly && ctx.OnDeviceReady
+                return ctx.Mode != AiMode.CloudOnly && deviceLang && ctx.OnDeviceReady
                     ? new RouteDecision(Route.Offline, OnDevice, "Offline, so the model on this device answers", 0)
-                    : new RouteDecision(Route.Offline, SavedAnswers, ctx.Mode == AiMode.CloudOnly ? "Offline, and Settings say cloud only" : "Offline, and no model on this device", 0);
+                    : new RouteDecision(Route.Offline, SavedAnswers, ctx.Mode == AiMode.CloudOnly ? "Offline, and Settings say cloud only" : !deviceLang ? $"Offline, and {name} uses saved answers" : "Offline, and no model on this device", 0);
 
             if (ctx.Mode == AiMode.OnDeviceOnly)
             {

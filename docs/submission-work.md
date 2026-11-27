@@ -126,6 +126,9 @@ On an iPhone with Apple Intelligence, answers come from Apple's on-device model;
 
 ## G12 (HYP-207): Offline mode
 
+- **WebGL speech responses**: The Stories proxy client preserves Unity's synchronization context for transcription and narration, using the same WebGL setting as the HYP-199 speech client.
+- **Local WebGL answers**: The Firebase bridge skips Remote Config and reports Cloud Gemini as unavailable in emulator mode so the story router can fall back promptly.
+
 - **Offline questions (`DeviceSpeechRecognizer.cs`, `WebQuestionInput.cs`, `HybridListener.cs`, native plugins)**: Android `SpeechRecognizer` (`EXTRA_PREFER_OFFLINE`, `<queries>` in `AndroidManifest.xml`, `en-US` fallback when a language pack is missing), iOS `SFSpeechRecognizer` (`requiresOnDeviceRecognition = YES`, `HypaIosSpeechPostProcess.cs`), WebGL campfire-styled HTML overlay text box (`HypaWebQuestionInput.jslib`), and Quest suggested-question fallback.
 - **Offline answer speech (`DeviceTts.cs`, `OfflineAnswerSpeech.cs`, `PlayerView.cs`, native/web plugins)**: Android `TextToSpeech` (`HypaDeviceTts.java`, `TTS_SERVICE` `<queries>`), iOS `AVSpeechSynthesizer` (`HypaDeviceTts.mm`), Web `window.speechSynthesis` preferring `localService === true` voices (`HypaDeviceTts.jslib`), and `"Answering · Device voice"` label in `PlayerView`.
 - **Connectivity monitor & offline banner (`NetworkMonitor.cs`, `OfflineBannerView.cs`, `StoryApp.cs`)**: `INetworkMonitor` + `UnityNetworkMonitor` (with WebGL `online`/`offline` bridge) and diegetic `OfflineBannerView`.

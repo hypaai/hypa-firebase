@@ -8,7 +8,21 @@ export const CHAT_FALLBACK_MODELS = [
   "meta/meta-models/Muse-Glimmer-30B:deepinfra",
   "meta/muse-wonder-1.0",
 ] as const;
-export const TIMEOUT_MS = { tts: 20_000, chat: 20_000, translate: 20_000, asr: 30_000 } as const;
+export const TTS_TIER_TIMEOUT_MS = { flashLite: 7_000, flash: 8_000, hypa: 12_000 } as const;
+export const ASR_TIER_TIMEOUT_MS = { flashLite: 7_000, flash: 9_000, hypa: 12_000 } as const;
+export const CHAT_TIER_TIMEOUT_MS = {
+  flashLite: 5_000,
+  flash: 6_000,
+  pro: 8_000,
+  hypa: 12_000,
+  hypaPerModel: 5_000,
+} as const;
+export const TIMEOUT_MS = {
+  tts: TTS_TIER_TIMEOUT_MS.hypa,
+  chat: CHAT_TIER_TIMEOUT_MS.hypa,
+  translate: 20_000,
+  asr: ASR_TIER_TIMEOUT_MS.hypa,
+} as const;
 export const FUNCTION_TIMEOUT_SECONDS = 60;
 
 export const MAX_ASR_SECONDS = 30;

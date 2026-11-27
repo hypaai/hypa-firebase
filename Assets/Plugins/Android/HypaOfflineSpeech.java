@@ -3,6 +3,7 @@ package ai.hypa.offline;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -11,14 +12,20 @@ import android.speech.SpeechRecognizer;
 import com.unity3d.player.UnityPlayer;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * Android on-device speech recognition bridge for Hypa offline Q&A.
  * Uses android.speech.SpeechRecognizer on the UI thread with EXTRA_PREFER_OFFLINE = true.
- * Guarded so devices without a RecognitionService (such as Meta Quest) safely report unavailable.
+ * Guarded so devices without a RecognitionService (such as Meta Quest) safely report unavailable,
+ * and strictly same-language (never substitutes en-US for unsupported African locales).
  */
 public final class HypaOfflineSpeech {
+    private static final Set<String> OFFLINE_SUPPORTED_PRIMARY_LANGS =
+            new HashSet<>(Arrays.asList("en", "fr", "es"));
     private static SpeechRecognizer sRecognizer;
     private static String sGameObjectName;
 
@@ -37,12 +44,58 @@ public final class HypaOfflineSpeech {
         }
     }
 
+    /**
+     * Checks whether on-device speech recognition is available for the requested BCP-47 locale.
+     * Never silently substitutes en-US for unsupported African locales (ha, ig, yo, pcm).
+     */
+    public static boolean supportsLanguage(String localeTag) {
+        if (localeTag == null || localeTag.trim().isEmpty()) {
+            return false;
+        }
+        try {
+            Activity activity = UnityPlayer.currentActivity;
+            if (activity == null) {
+                return false;
+            }
+            Context context = activity.getApplicationContext();
+            if (context == null || !SpeechRecognizer.isRecognitionAvailable(context)) {
+                return false;
+            }
+            if (Build.VERSION.SDK_INT >= 31 && !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                return false;
+            }
+            String trimmed = localeTag.trim();
+            Locale target = Locale.forLanguageTag(trimmed);
+            String lang = target.getLanguage();
+            if (lang == null || lang.isEmpty() || "und".equalsIgnoreCase(lang)) {
+                return false;
+            }
+            String primary = lang.toLowerCase(Locale.ROOT);
+            if (!OFFLINE_SUPPORTED_PRIMARY_LANGS.contains(primary)) {
+                return false;
+            }
+            for (Locale available : Locale.getAvailableLocales()) {
+                if (primary.equalsIgnoreCase(available.getLanguage())) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public static void startListening(final String gameObjectName, final String bcp47Locale) {
         final Activity activity = UnityPlayer.currentActivity;
         if (activity == null) {
             send(gameObjectName, "OnSpeechError", "no_activity");
             return;
         }
+        if (bcp47Locale == null || bcp47Locale.trim().isEmpty()) {
+            send(gameObjectName, "OnSpeechError", "language_unavailable");
+            return;
+        }
+        final String locale = bcp47Locale.trim();
 
         activity.runOnUiThread(new Runnable() {
             @Override
@@ -51,6 +104,10 @@ public final class HypaOfflineSpeech {
                     Context context = activity.getApplicationContext();
                     if (context == null || !SpeechRecognizer.isRecognitionAvailable(context)) {
                         send(gameObjectName, "OnSpeechError", "unavailable");
+                        return;
+                    }
+                    if (!supportsLanguage(locale)) {
+                        send(gameObjectName, "OnSpeechError", "language_unavailable");
                         return;
                     }
 
@@ -64,15 +121,13 @@ public final class HypaOfflineSpeech {
 
                     sRecognizer.setRecognitionListener(new Listener(gameObjectName));
 
-                    String locale = (bcp47Locale == null || bcp47Locale.trim().isEmpty())
-                            ? "en-US"
-                            : bcp47Locale.trim();
-
                     Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                     intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
                     intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
                     intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
                     intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale);
+                    intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, locale);
+                    intent.putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true);
                     intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
 
                     sRecognizer.startListening(intent);

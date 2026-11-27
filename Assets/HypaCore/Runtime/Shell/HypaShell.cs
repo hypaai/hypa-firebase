@@ -28,6 +28,7 @@ namespace HypaCore
     public static class AppRouter
     {
         public const string LensSavedWords = "lens.saved";
+        public const string StoriesProfile = "stories.profile";
         static string _pending;
         public static void Request(string view) => _pending = view;
         public static bool Consume(string view)
@@ -208,10 +209,15 @@ namespace HypaCore
             _menu = new GameObject("Home Card").transform;
             _menu.SetParent(_anchor, false);
             _menu.localPosition = Vector3.zero; // dead centre of the view (a mode's HUD steps aside while Home is up)
-            const float w = 0.32f, h = 0.46f;
+#if HYPA_FLAT
+            const float w = 0.32f, h = 0.46f, titleY = 0.18f;
+            const float playY = 0.075f, characterY = 0.005f, helpY = -0.065f, statusY = -0.18f;
+#else
+            const float w = 0.32f, h = 0.50f, titleY = 0.20f;
+            const float playY = 0.105f, characterY = 0.035f, lensY = -0.035f, helpY = -0.105f, statusY = -0.195f;
+#endif
             Ui.Quad("bg", _menu, new Vector3(0, 0, 0.003f), new Vector2(w, h), Ui.Panel, true, rounded: true).AddComponent<PinchTarget>();
             var logo = Resources.Load<Texture2D>(LogoResource);
-            const float titleY = 0.18f;
             if (logo != null)
             {
                 var icon = Ui.Quad("logo", _menu, new Vector3(-0.115f, titleY, -0.001f), Vector2.one * 0.036f, Color.white, false, rounded: false);
@@ -220,18 +226,19 @@ namespace HypaCore
             Ui.Text(_menu, Application.productName, 0.020f, new Vector3(-0.085f, titleY, 0), Color.white, TextAnchor.MiddleLeft);
             // The X closes the Hypa app.
             Ui.IconButton("x", _menu, new Vector3(0.11f, titleY, -0.001f), 0.024f, QuitApp);
-            // Stories is the first experience; Lens is still in beta
-            Ui.Button("Stories", _menu, new Vector3(0, 0.075f, 0), new Vector2(0.26f, 0.06f), Ui.Accent, () => OpenOrResume(HypaScenes.Story));
+            // Stories is the first experience; Character sits directly under Play.
+            Ui.Button("Play", _menu, new Vector3(0, playY, 0), new Vector2(0.26f, 0.06f), Ui.Accent, () => OpenOrResume(HypaScenes.Story), "play");
+            Ui.Button("Character", _menu, new Vector3(0, characterY, 0), new Vector2(0.26f, 0.06f), Ui.Muted, OpenCharacter, "user");
 #if !HYPA_FLAT
-            Ui.Button("Lens (beta)", _menu, new Vector3(0, 0.005f, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => OpenOrResume(HypaScenes.Lens));
+            Ui.Button("Lens (beta)", _menu, new Vector3(0, lensY, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => OpenOrResume(HypaScenes.Lens));
 #endif
-            Ui.Button("How it works", _menu, new Vector3(0, -0.065f, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => ShowHelp(true));
+            Ui.Button("How it works", _menu, new Vector3(0, helpY, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => ShowHelp(true));
 #if UNITY_WEBGL
             BuildOnDeviceRow();
 #elif UNITY_ANDROID && HYPA_FLAT
             BuildPhoneOnDeviceRow();
 #endif
-            _status = Ui.Text(_menu, "", 0.015f, new Vector3(0, -0.18f, 0), Color.white);
+            _status = Ui.Text(_menu, "", 0.015f, new Vector3(0, statusY, 0), Color.white);
             _menu.gameObject.SetActive(false);
 
             BuildHelp();
@@ -410,6 +417,13 @@ namespace HypaCore
                 SceneManager.UnloadSceneAsync(mode);
             }
             ShowMenu(true);
+        }
+
+        /// <summary>Opens the character profile editor in Stories.</summary>
+        void OpenCharacter()
+        {
+            AppRouter.Request(AppRouter.StoriesProfile);
+            Open(HypaScenes.Story);
         }
 
         /// <summary>Picking the mode that is already running just closes Home; anything else loads it.</summary>

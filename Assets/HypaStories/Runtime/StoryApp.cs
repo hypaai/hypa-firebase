@@ -156,7 +156,7 @@ namespace HypaStories
             // Back (to the Hypa home menu: only under the shell), Hut, Gather round, Village: one row in front of you at the start.
             _splash = new SplashView(_world, _ui, _camp.Fire.Root, assets.logo, () => OpenStories(false), on => _portalHover = on,
                 HypaShell.Instance != null ? (System.Action)(() => HypaShell.Instance.ExitToHome()) : null,
-                () => Places.GoTo(PlaceIds.Hut), () => Places.GoTo(PlaceIds.Gathering), EditProfile);
+                () => Places.GoTo(PlaceIds.Hut), () => Places.GoTo(PlaceIds.Gathering));
             _list = new StoryListView(_ui, assets, Play, () => Go(Screen.Splash), ToggleSound, PickLanguage);
             _player = new PlayerView(_ui, () => _story.Jump(-1), () => _story.TogglePause(), () => _story.Jump(1),
                 OpenTry, CornerTap, ExitPlay, ToggleSound, q => _ask.SubmitText(q), ToggleRoom);
@@ -873,13 +873,6 @@ namespace HypaStories
                     }
                     break;
             }
-        }
-
-        void EditProfile()
-        {
-            // Available from the splash only; reload returns through the creator with a copy of the saved profile.
-            AppRouter.Request(ProfileCreator.EditRoute);
-            UnityEngine.SceneManagement.SceneManager.LoadScene(HypaScenes.Story);
         }
 
         float _qDown;

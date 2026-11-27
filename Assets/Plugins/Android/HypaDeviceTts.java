@@ -93,18 +93,40 @@ public final class HypaDeviceTts {
         return available && tts != null;
     }
 
-    public static boolean speak(String utteranceId, String text, String bcp47Locale) {
+    public static boolean supportsLanguage(String bcp47Locale) {
         synchronized (LOCK) {
-            if (!available || tts == null || text == null || text.trim().isEmpty()) {
+            if (!available || tts == null || bcp47Locale == null || bcp47Locale.trim().isEmpty()) {
                 return false;
             }
             try {
-                Locale target = (bcp47Locale != null && !bcp47Locale.trim().isEmpty())
-                        ? Locale.forLanguageTag(bcp47Locale.trim())
-                        : Locale.US;
+                Locale target = Locale.forLanguageTag(bcp47Locale.trim());
+                if (target.getLanguage() == null || target.getLanguage().isEmpty()) {
+                    return false;
+                }
+                return tts.isLanguageAvailable(target) >= TextToSpeech.LANG_AVAILABLE;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+    }
+
+    public static boolean speak(String utteranceId, String text, String bcp47Locale) {
+        synchronized (LOCK) {
+            if (!available || tts == null || text == null || text.trim().isEmpty()
+                    || bcp47Locale == null || bcp47Locale.trim().isEmpty()) {
+                return false;
+            }
+            try {
+                Locale target = Locale.forLanguageTag(bcp47Locale.trim());
+                if (target.getLanguage() == null || target.getLanguage().isEmpty()) {
+                    return false;
+                }
+                if (tts.isLanguageAvailable(target) < TextToSpeech.LANG_AVAILABLE) {
+                    return false;
+                }
                 int res = tts.setLanguage(target);
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts.setLanguage(Locale.US);
+                if (res < TextToSpeech.LANG_AVAILABLE) {
+                    return false;
                 }
                 int code = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId != null ? utteranceId : "");
                 return code == TextToSpeech.SUCCESS;

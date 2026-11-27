@@ -52,13 +52,13 @@ namespace HypaStories
                 return _online.Listen(language, onLevel);
             }
 
-            if (_onDevice != null && _onDevice.Available)
+            var locale = DeviceSpeechLocale.ForLanguageCode(language?.Code);
+            if (_onDevice != null && _onDevice.Available && !string.IsNullOrEmpty(locale) && _onDevice.SupportsLanguage(locale))
             {
-                var locale = DeviceSpeechLocale.ForLanguageCode(language?.Code);
                 return new OnDeviceSession(_onDevice, locale, onLevel, _partial, _clockMs);
             }
 
-            throw new InvalidOperationException("Offline speech recognition is unavailable on this device.");
+            throw new InvalidOperationException("Offline speech recognition is unavailable for this language on this device.");
         }
 
         sealed class OnDeviceSession : IListenSession

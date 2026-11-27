@@ -8,9 +8,10 @@ using UnityEngine;
 namespace HypaStories
 {
     /// <summary>
-    /// <see cref="IStorySpeech"/> wrapper that routes online answers to the cloud/Hypa voice
-    /// and offline answers to the device's built-in <see cref="IDeviceTts"/> (or silent subtitle
-    /// timing via <see cref="StoryVoice.Silent"/> when the device has no TTS engine, e.g. Quest).
+    /// <see cref="IStorySpeech"/> wrapper that routes online answers to the cloud/Hypa voice (Tiers 1–3),
+    /// falling back on offline or cloud failure to strict same-language on-device <see cref="IDeviceTts"/> (Tier 4),
+    /// and finally to silent subtitle timing via <see cref="StoryVoice.Silent"/> (Tier 5) when the device
+    /// has no TTS engine or no voice for that language.
     /// </summary>
     public sealed class OfflineAnswerSpeech : IStorySpeech
     {
@@ -31,7 +32,7 @@ namespace HypaStories
         int _playToken;
         bool _speaking;
 
-        /// <summary>True while an offline answer is being spoken (or timed silently) so storyteller lip-sync flutter can run.</summary>
+        /// <summary>True while an offline/fallback answer is being spoken (or timed silently) so storyteller lip-sync flutter can run.</summary>
         public bool IsSpeaking => _speaking || (_deviceTts != null && _deviceTts.IsSpeaking);
 
         public OfflineAnswerSpeech(
@@ -50,23 +51,38 @@ namespace HypaStories
             _delayAsync = delayAsync ?? ((d, ct) => Task.Delay(d, ct));
         }
 
-        public Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct)
+        public async Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct)
         {
-            if (ct.IsCancellationRequested) return Task.FromCanceled<SpeechLine>(ct);
+            ct.ThrowIfCancellationRequested();
+            var locale = DeviceTtsLocale.ForLanguageCode(language?.Code);
 
             if (!_useDeviceVoice())
             {
                 _onDeviceVoiceChanged?.Invoke(false);
-                if (_online != null) return _online.PrepareAsync(text, language, ct);
-                return Task.FromResult(StoryVoice.Silent(text ?? ""));
+                if (_online != null)
+                {
+                    try
+                    {
+                        var onlineLine = await _online.PrepareAsync(text, language, ct);
+                        if (onlineLine != null)
+                        {
+                            // If cloud TTS fell back to Tier 4 DeviceTts, track it here so PlayAsync uses _deviceTts and updates the UI chip.
+                            if (onlineLine.Clip == null && !string.IsNullOrEmpty(onlineLine.DeviceLocale))
+                                _offlineLines.Add(onlineLine, new OfflineLineMeta { Locale = onlineLine.DeviceLocale });
+                            return onlineLine;
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception)
+                    {
+                        // Cloud prepare failed: fall through to Tier 4 (same-language DeviceTts) -> Tier 5 (Silent).
+                    }
+                }
             }
 
             var line = StoryVoice.Silent(text ?? "");
-            _offlineLines.Add(line, new OfflineLineMeta
-            {
-                Locale = DeviceTtsLocale.ForLanguageCode(language?.Code),
-            });
-            return Task.FromResult(line);
+            _offlineLines.Add(line, new OfflineLineMeta { Locale = locale });
+            return line;
         }
 
         public async Task PlayAsync(SpeechLine line, Action<double> onStart, CancellationToken ct)
@@ -74,7 +90,8 @@ namespace HypaStories
             if (line == null) return;
             ct.ThrowIfCancellationRequested();
 
-            var isOffline = _offlineLines.TryGetValue(line, out var meta) || _useDeviceVoice();
+            var hasMeta = _offlineLines.TryGetValue(line, out var meta);
+            var isOffline = hasMeta || _useDeviceVoice() || (line.Clip == null && !string.IsNullOrEmpty(line.DeviceLocale));
             if (!isOffline)
             {
                 _onDeviceVoiceChanged?.Invoke(false);
@@ -89,20 +106,38 @@ namespace HypaStories
 
             try
             {
-                if (_deviceTts != null && _deviceTts.Available)
+                var locale = meta != null ? meta.Locale : (line.DeviceLocale ?? "");
+                var canSpeakDevice = _deviceTts != null
+                    && _deviceTts.Available
+                    && !string.IsNullOrEmpty(locale)
+                    && _deviceTts.SupportsLanguage(locale);
+
+                var onStartFired = false;
+                if (canSpeakDevice)
                 {
                     _onDeviceVoiceChanged?.Invoke(true);
+                    onStartFired = true;
                     onStart?.Invoke(_clockMs());
-                    var locale = meta != null ? meta.Locale : DeviceTtsLocale.Default;
-                    await _deviceTts.SpeakAsync(line.Text ?? "", locale, playCts.Token);
+                    try
+                    {
+                        await _deviceTts.SpeakAsync(line.Text ?? "", locale, playCts.Token);
+                        return;
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        // Tier 4 failed: fall through cleanly to Tier 5 silent timing.
+                    }
                 }
-                else
-                {
-                    _onDeviceVoiceChanged?.Invoke(false);
-                    var seconds = line.Seconds > 0f ? line.Seconds : StoryVoice.Silent(line.Text ?? "").Seconds;
-                    onStart?.Invoke(_clockMs());
-                    await _delayAsync(TimeSpan.FromSeconds(seconds), playCts.Token);
-                }
+
+                // Tier 5: silent caption timing (never substitute a different language).
+                _onDeviceVoiceChanged?.Invoke(false);
+                var seconds = line.Seconds > 0f ? line.Seconds : StoryVoice.Silent(line.Text ?? "").Seconds;
+                if (!onStartFired) onStart?.Invoke(_clockMs());
+                await _delayAsync(TimeSpan.FromSeconds(seconds), playCts.Token);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {

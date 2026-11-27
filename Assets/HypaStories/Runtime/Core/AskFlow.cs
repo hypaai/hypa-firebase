@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using HypaCore;
+using HypaCore.Offline;
 using UnityEngine;
 
 namespace HypaStories
@@ -26,12 +27,14 @@ namespace HypaStories
         void Resume(int lineIndex);
     }
 
-    /// <summary>A spoken line, ready to play. No clip = speech unavailable (no key, offline): it is "spoken" silently for Seconds.</summary>
+    /// <summary>A spoken line, ready to play. No clip = cloud speech unavailable; plays via same-language device TTS when <see cref="DeviceLocale"/> is set, else silently for <see cref="Seconds"/>.</summary>
     public sealed class SpeechLine
     {
         public string Text;
         public AudioClip Clip;
         public float Seconds;
+        /// <summary>Non-empty BCP-47 locale when this line should be spoken via Tier 4 on-device TTS.</summary>
+        public string DeviceLocale;
     }
 
     /// <summary>The storyteller's voice for lines that are not the recorded narration: fillers, answers, TTS narration.</summary>
@@ -201,10 +204,18 @@ namespace HypaStories
                 catch (OperationCanceledException) { return; }
                 catch (Exception e)
                 {
-                    // No microphone or permission, or speech-to-text unavailable: a suggested question still works.
+                    // Tier 5 fallback: microphone/permission/cloud STT failed, or offline STT is unsupported for this language.
+                    // Never hang on "Listening...": surface a clear prompt and show WebGL text input if supported,
+                    // while suggested question chips remain clickable.
                     if (s.Cancelled) return;
+                    _view.SetLevel(0f);
                     _view.SetState(State, UnavailableMessage(e));
+                    var webInput = WebQuestionInput.Current;
+                    if (webInput != null && webInput.Supported)
+                        webInput.Show("Ask a question…", SubmitText);
                     r = await typed.Task;
+                    if (webInput != null && webInput.Supported)
+                        webInput.Hide();
                 }
                 if (s.Cancelled) return;
                 s.Typed = null;
@@ -223,6 +234,7 @@ namespace HypaStories
         {
             if (e is HypaException h && h.Kind == HypaErrorKind.MissingConfiguration) return "Speech is not configured: pick a question";
             if (e is HypaException) return "Couldn't hear that: pick a question";
+            if (e is DeviceSpeechLocaleUnavailableException) return "Voice unavailable for this language: pick a question";
             return "Microphone unavailable: pick a question";
         }
 
@@ -307,6 +319,8 @@ namespace HypaStories
         {
             _speech.StopAll();
             _view.SetAnswer(""); _view.SetQuestion("");
+            var webInput = WebQuestionInput.Current;
+            if (webInput != null && webInput.Supported) webInput.Hide();
             _onAsking?.Invoke(false);
             _s = null;
             Set(AskState.Idle);

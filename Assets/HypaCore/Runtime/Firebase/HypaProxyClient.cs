@@ -55,7 +55,7 @@ namespace HypaCore.Hybrid
         {
             AsrResponse r;
             var request = new AsrRequest { audio = Convert.ToBase64String(wav ?? new byte[0]), sourceLang = string.IsNullOrEmpty(language) ? null : language };
-            try { r = await AsrAsync(request, ct).ConfigureAwait(false); }
+            try { r = await AsrAsync(request, ct).ConfigureAwait(HypaHttp.CaptureProxyContext); }
             catch (HypaProxyException e) { throw e.ToHypaException(); }
             return r?.transcript?.Trim() ?? "";
         }
@@ -68,7 +68,7 @@ namespace HypaCore.Hybrid
                 text = text, language = language, voice = string.IsNullOrEmpty(voice) ? null : voice, model = string.IsNullOrEmpty(model) ? null : model,
                 inline = _inBrowser ? true : (bool?)null,
             };
-            try { r = await TtsAsync(request, ct).ConfigureAwait(false); }
+            try { r = await TtsAsync(request, ct).ConfigureAwait(HypaHttp.CaptureProxyContext); }
             catch (HypaProxyException e) { throw e.ToHypaException(); }
             return new HypaSpeech
             {

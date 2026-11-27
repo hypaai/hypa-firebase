@@ -167,6 +167,7 @@ async function saveProfile(p) {
 }
 
 async function fetchFlags() {
+  if (usingEmulators) return {};
   await ready;
   await ensureInitialized(rc);
   await fetchAndActivate(rc).catch(() => {}); // offline: the last activated values stay
@@ -178,8 +179,13 @@ async function fetchFlags() {
 }
 
 function cloudModel(name) {
+  requireCloudProject();
   if (!cloudModels.has(name)) cloudModels.set(name, getGenerativeModel(ai, { model: name }));
   return cloudModels.get(name);
+}
+
+function requireCloudProject() {
+  if (usingEmulators) throw new BridgeError("not_configured", "Cloud Gemini is unavailable in the Firebase emulators.");
 }
 
 async function nanoStatus() {
@@ -226,6 +232,7 @@ async function stream({ side, model, prompt }, { emit, signal }) {
 }
 
 async function generateTurn({ model, contents, tools }, { signal }) {
+  requireCloudProject();
   const params = { model };
   if (tools && tools.length) params.tools = [{ functionDeclarations: tools }];
   const response = (await getGenerativeModel(ai, params).generateContent({ contents }, { signal })).response;

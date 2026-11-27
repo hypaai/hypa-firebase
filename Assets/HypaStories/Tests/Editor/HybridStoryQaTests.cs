@@ -22,14 +22,21 @@ namespace HypaStories.Tests
             public readonly List<(string path, JObject body)> Calls = new List<(string, JObject)>();
             public Func<string, JObject, (HttpStatusCode, string)> Answer = (p, b) => (HttpStatusCode.OK, "{}");
             public bool Unreachable;
+            public bool Hang;
 
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
             {
-                var body = JObject.Parse(request.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync().ConfigureAwait(false));
                 Calls.Add((request.RequestUri.AbsolutePath, body));
+                if (Hang)
+                {
+                    var tcs = new TaskCompletionSource<HttpResponseMessage>();
+                    ct.Register(() => tcs.TrySetCanceled());
+                    return await tcs.Task.ConfigureAwait(false);
+                }
                 if (Unreachable) throw new HttpRequestException("No such host is known.");
                 var (status, reply) = Answer(request.RequestUri.AbsolutePath, body);
-                return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(reply) });
+                return new HttpResponseMessage(status) { Content = new StringContent(reply) };
             }
         }
 
@@ -70,7 +77,7 @@ namespace HypaStories.Tests
             _log = new FakeRouteLog();
             _svc = new HybridServices { OnDevice = _device, Cloud = _cloud, RouteLog = _log };
             _svc.Auth.SignInAnonymouslyAsync().GetAwaiter().GetResult();
-            _proxy = new Proxy();
+            _proxy = new Proxy { Answer = (p, b) => (HttpStatusCode.OK, Reply("Auta is a young boy. He is staying with an old woman.")) };
             _online = true; _marked = false; _share = true; _mode = AiMode.Hybrid; _now = 0;
         }
 
@@ -118,18 +125,20 @@ namespace HypaStories.Tests
             StringAssert.StartsWith("Hypa · Yorùbá · ", route.Chip());
             var (path, body) = _proxy.Calls.Single();
             Assert.AreEqual("/hypa/chat", path);
+            Assert.AreEqual("Yoruba", (string)body["language"]);
             Assert.AreEqual("system", (string)body["messages"][0]["role"]);
             StringAssert.Contains("Answer in Yoruba", (string)body["messages"][1]["content"]);
         }
 
-        [Test] public void WhenHypaFails_CloudGeminiAnswers_InTheLanguageIfItCan()
+        [Test] public void WhenAllCloudTiersFail_ForYoruba_SavedAnswersSpeak()
         {
             _proxy.Answer = (p, b) => ((HttpStatusCode)502, "{\"error\":{\"code\":\"upstream\",\"message\":\"Hypa had a problem\"}}");
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Hypa · Yorùbá couldn't answer"));
             var (said, route) = Run(Qa(), Ask("yo"));
-            Assert.AreEqual(Route.CloudGemini, route.Route);
-            Assert.AreEqual("Auta is a young boy.", said[0].text);
-            StringAssert.Contains("answer in English and begin with “(In English)”", _cloud.LastPrompt);
+            Assert.AreEqual(Route.Offline, route.Route);
+            Assert.AreEqual(HybridRouter.SavedAnswers, route.Model);
+            Assert.IsNotEmpty(said);
+            Assert.AreEqual(1, _proxy.Calls.Count, "/hypa/chat is not retried twice");
             Assert.IsFalse(_marked, "Hypa refusing is not the network being down");
             Assert.AreEqual("hypa", _log.Events.Single().fallbackFrom);
         }
@@ -142,38 +151,37 @@ namespace HypaStories.Tests
             Assert.AreEqual(Route.CloudGemini, route.Route);
             Assert.AreEqual("Auta is a young boy.", said[0].text, "nothing in French was spoken");
             Assert.AreEqual("The device answered in the wrong language", route.Reason);
+            Assert.AreEqual("/hypa/chat", _proxy.Calls.Single().path);
+            Assert.AreEqual("English", (string)_proxy.Calls.Single().body["language"]);
         }
 
-        [Test] public void English_WhenTheDeviceAndGeminiFail_HypaAnswers()
+        [Test] public void English_WhenToolCloudFails_ProxyChatAnswers()
         {
-            _device.Available = true; _device.Status = "available";
-            _device.Reply = "Dodo est une créature que toute la ville craint. Personne ne la défie.";
             _cloud.Error = new InvalidOperationException("Gemini is down");
             _proxy.Answer = (p, b) => (HttpStatusCode.OK, new JObject { ["content"] = "Dodo is a creature. Everyone fears it." }.ToString());
-            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("On device .* couldn't answer"));
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Cloud · Gemini couldn't answer.*trying Hypa"));
 
-            var (said, route) = Run(Qa(), Ask("en"));
+            var (said, route) = Run(Qa(), Ask("en", "What does ìyá mean?"));
 
             Assert.AreEqual(Route.Hypa, route.Route);
             Assert.AreEqual("Dodo is a creature.", said[0].text);
             Assert.AreEqual("/hypa/chat", _proxy.Calls.Single().path);
+            Assert.AreEqual("English", (string)_proxy.Calls.Single().body["language"]);
             StringAssert.Contains("Answer in English", (string)_proxy.Calls.Single().body["messages"][1]["content"]);
         }
 
-        [Test] public void English_WhenGeminiAndHypaFail_TheSavedAnswersSpeak()
+        [Test] public void English_WhenCloudProxyFails_TheSavedAnswersSpeak()
         {
             _device.Available = false;
-            _cloud.Error = new InvalidOperationException("Gemini is down");
             _proxy.Answer = (p, b) => ((HttpStatusCode)502, "{\"error\":{\"code\":\"upstream\",\"message\":\"Hypa had a problem\"}}");
-            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Cloud · Gemini couldn't answer.*trying Hypa"));
-            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Hypa · English couldn't answer.*trying Offline"));
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Cloud · Gemini couldn't answer.*trying Offline"));
 
             var (said, route) = Run(Qa(), Ask("en"));
 
             Assert.AreEqual(Route.Offline, route.Route);
             Assert.AreEqual(HybridRouter.SavedAnswers, route.Model);
             Assert.IsNotEmpty(said);
+            Assert.AreEqual(1, _proxy.Calls.Count);
             Assert.IsFalse(said.Any(s => s.text == StoryLanguages.Lines("en").BackOnline), "online: no 'back online' line");
         }
 
@@ -182,18 +190,26 @@ namespace HypaStories.Tests
             var ctx = new RouteContext { Online = true, OnDeviceStatus = "available" };
             var device = new RouteDecision(Route.OnDevice, "Gemini Nano", "", 0);
             var tried = new HashSet<string> { "device" };
-            var a = HybridStoryQa.Next(device, ctx, new Exception(), "English", tried);
+            var a = HybridStoryQa.Next(device, ctx, new Exception(), "English", tried, false, "en");
             Assert.AreEqual(Route.CloudGemini, a.Route); tried.Add("CloudGemini/" + a.Model);
-            var b = HybridStoryQa.Next(a, ctx, new Exception(), "English", tried);
-            Assert.AreEqual(Route.Hypa, b.Route); tried.Add("Hypa/" + b.Model);
-            var c = HybridStoryQa.Next(b, ctx, new Exception(), "English", tried);
-            Assert.AreEqual(HybridRouter.SavedAnswers, c.Model); tried.Add("Offline/" + c.Model);
-            Assert.IsNull(HybridStoryQa.Next(c, ctx, new Exception(), "English", tried));
+            var b = HybridStoryQa.Next(a, ctx, new Exception(), "English", tried, false, "en");
+            Assert.AreEqual(HybridRouter.SavedAnswers, b.Model); tried.Add("Offline/" + b.Model);
+            Assert.IsNull(HybridStoryQa.Next(b, ctx, new Exception(), "English", tried, false, "en"));
+
+            var toolTried = new HashSet<string> { "CloudGemini/Gemini" };
+            var t1 = HybridStoryQa.Next(new RouteDecision(Route.CloudGemini, HybridRouter.Cloud, "", 0), ctx, new Exception(), "English", toolTried, true, "en");
+            Assert.AreEqual(Route.Hypa, t1.Route); toolTried.Add("Hypa/" + t1.Model);
+            var t2 = HybridStoryQa.Next(t1, ctx, new Exception(), "English", toolTried, true, "en");
+            Assert.AreEqual(Route.OnDevice, t2.Route); toolTried.Add("device");
+            var t3 = HybridStoryQa.Next(t2, ctx, new Exception(), "English", toolTried, true, "en");
+            Assert.AreEqual(HybridRouter.SavedAnswers, t3.Model);
+
+            Assert.AreEqual(HybridRouter.SavedAnswers, HybridStoryQa.Next(new RouteDecision(Route.Hypa, "Yorùbá", "", 0), ctx, new Exception(), "Yorùbá", null, false, "yo").Model, "non-device language skips on-device");
 
             ctx.Online = false;
-            Assert.AreEqual(HybridRouter.SavedAnswers, HybridStoryQa.Next(device, ctx, new Exception(), "English").Model, "offline: no Gemini, no Hypa");
+            Assert.AreEqual(HybridRouter.SavedAnswers, HybridStoryQa.Next(device, ctx, new Exception(), "English", null, false, "en").Model, "offline: no Gemini, no Hypa");
             ctx.Online = true; ctx.Mode = AiMode.OnDeviceOnly;
-            Assert.AreEqual(HybridRouter.SavedAnswers, HybridStoryQa.Next(device, ctx, new Exception(), "English").Model, "on device only: nothing goes out");
+            Assert.AreEqual(HybridRouter.SavedAnswers, HybridStoryQa.Next(device, ctx, new Exception(), "English", null, false, "en").Model, "on device only: nothing goes out");
         }
 
         [Test] public void WithoutCloudGemini_NoPlaceholderIsEverSpoken()
@@ -201,12 +217,12 @@ namespace HypaStories.Tests
             _svc.Cloud = new HybridServices().Cloud;
             _device.Available = false;
             _proxy.Answer = (p, b) => (HttpStatusCode.OK, new JObject { ["content"] = "Dodo is a creature. Everyone fears it." }.ToString());
-            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Cloud · Gemini couldn't answer.*trying Hypa"));
 
             var (said, route) = Run(Qa(), Ask("en"));
 
             Assert.IsInstanceOf<NoCloudModel>(_svc.Cloud);
-            Assert.AreEqual(Route.Hypa, route.Route);
+            Assert.AreEqual(Route.CloudGemini, route.Route);
+            Assert.AreEqual("/hypa/chat", _proxy.Calls.Single().path);
             Assert.IsFalse(said.Any(s => s.text.Contains("fake")));
         }
 
@@ -236,7 +252,7 @@ namespace HypaStories.Tests
             LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("couldn't answer"));
             var (said, route) = Run(Qa(), Ask("ha"));
             Assert.IsTrue(_marked);
-            Assert.AreEqual("Offline · on device", route.Chip().Substring(0, "Offline · on device".Length));
+            Assert.AreEqual(HybridRouter.SavedAnswers, route.Model);
             Assert.AreEqual(StoryLanguages.Lines("ha").BackOnline, said.Last().text);
         }
 
@@ -311,7 +327,7 @@ namespace HypaStories.Tests
 
         [Test] public void NothingWithinTheDeadline_CountsAsOffline()
         {
-            _svc.Cloud = new SilentCloud(); _device.Available = false;
+            _proxy.Hang = true; _device.Available = false;
             var qa = Qa(); qa.DeadlineMs = 50;
             Assert.Throws<TimeoutException>(() => Run(qa, Ask("en")));
             Assert.IsFalse(_log.Events.Single().ok);
@@ -339,7 +355,7 @@ namespace HypaStories.Tests
             _svc.Flags = new FakeRemoteFlags().Set(RemoteConfigKeys.RouteMaxOnDeviceTokens, "1000");
             var (_, route) = Run(Qa(), req);
             Assert.AreEqual(Route.CloudGemini, route.Route, "too long for the device: the cloud gets the whole story");
-            StringAssert.Contains("Line 1 of the story", _cloud.LastPrompt);
+            StringAssert.Contains("Line 1 of the story", (string)_proxy.Calls.Single().body["messages"][1]["content"]);
         }
 
         [Test] public void Sentences_StreamAsSoonAsTheNextOneBegins()

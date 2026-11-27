@@ -38,8 +38,39 @@ extern "C" void UnitySendMessage(const char* obj, const char* method, const char
     UnitySendMessage(obj, m, p);
 }
 
+- (AVSpeechSynthesisVoice *)findVoiceForLocale:(NSString *)bcp47Locale {
+    if (bcp47Locale.length == 0) return nil;
+    NSString *normalized = [[[bcp47Locale stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                             lowercaseString] stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+    if (normalized.length == 0) return nil;
+    NSArray<NSString *> *parts = [normalized componentsSeparatedByString:@"-"];
+    NSString *primary = parts.firstObject;
+    if (primary.length == 0) return nil;
+
+    NSArray<AVSpeechSynthesisVoice *> *voices = [AVSpeechSynthesisVoice speechVoices];
+    AVSpeechSynthesisVoice *prefixMatch = nil;
+    NSString *prefix = [primary stringByAppendingString:@"-"];
+    for (AVSpeechSynthesisVoice *v in voices) {
+        NSString *vLang = [[v.language lowercaseString] stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+        if ([vLang isEqualToString:normalized]) {
+            return v;
+        }
+        if (!prefixMatch && ([vLang isEqualToString:primary] || [vLang hasPrefix:prefix])) {
+            prefixMatch = v;
+        }
+    }
+    return prefixMatch;
+}
+
+- (BOOL)supportsLanguage:(NSString *)bcp47Locale {
+    return [self findVoiceForLocale:bcp47Locale] != nil;
+}
+
 - (BOOL)speakWithId:(NSString *)utteranceId text:(NSString *)text locale:(NSString *)bcp47Locale {
-    if (text.length == 0) return NO;
+    if (text.length == 0 || bcp47Locale.length == 0) return NO;
+    AVSpeechSynthesisVoice *voice = [self findVoiceForLocale:bcp47Locale];
+    if (!voice) return NO;
+
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.synthesizer.isSpeaking) {
             [self.synthesizer stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
@@ -47,16 +78,7 @@ extern "C" void UnitySendMessage(const char* obj, const char* method, const char
         self.currentUtteranceId = utteranceId ?: @"";
 
         AVSpeechUtterance *utterance = [[AVSpeechUtterance alloc] initWithString:text];
-        AVSpeechSynthesisVoice *voice = nil;
-        if (bcp47Locale.length > 0) {
-            voice = [AVSpeechSynthesisVoice voiceWithLanguage:bcp47Locale];
-        }
-        if (!voice) {
-            voice = [AVSpeechSynthesisVoice voiceWithLanguage:@"en-US"];
-        }
-        if (voice) {
-            utterance.voice = voice;
-        }
+        utterance.voice = voice;
         self.currentUtterance = utterance;
         [self.synthesizer speakUtterance:utterance];
     });
@@ -104,11 +126,17 @@ bool HypaDeviceTts_IsAvailable(void) {
         && ([AVSpeechSynthesisVoice speechVoices].count > 0 || [AVSpeechSynthesisVoice voiceWithLanguage:@"en-US"] != nil);
 }
 
+bool HypaDeviceTts_SupportsLanguage(const char* bcp47Locale) {
+    if (!bcp47Locale) return false;
+    NSString *nsLocale = [NSString stringWithUTF8String:bcp47Locale];
+    return [[HypaDeviceTtsBridge shared] supportsLanguage:nsLocale];
+}
+
 bool HypaDeviceTts_Speak(const char* utteranceId, const char* text, const char* bcp47Locale) {
-    if (!text) return false;
+    if (!text || !bcp47Locale) return false;
     NSString *uid = utteranceId ? [NSString stringWithUTF8String:utteranceId] : @"";
     NSString *nsText = [NSString stringWithUTF8String:text];
-    NSString *nsLocale = bcp47Locale ? [NSString stringWithUTF8String:bcp47Locale] : @"en-US";
+    NSString *nsLocale = [NSString stringWithUTF8String:bcp47Locale];
     return [[HypaDeviceTtsBridge shared] speakWithId:uid text:nsText locale:nsLocale];
 }
 

@@ -65,6 +65,15 @@ namespace HypaCore.Tests
             var body = JObject.Parse(stub.Body);
             CollectionAssert.AreEquivalent(new[] { "text", "language" }, body.Properties().Select(p => p.Name));
             Assert.AreEqual("https://proxy.example/hypa/tts", stub.Request.RequestUri.ToString());
+
+            stub.Reply = "{\"content\":\"Hello\",\"route\":{\"provider\":\"google\",\"model\":\"gemini-3.5-flash-lite\"}}";
+            Run(client.ChatAsync(new ChatRequest { messages = new[] { new ChatMessage { role = "user", content = "hi" } }, language = "Yoruba" }, CancellationToken.None));
+            var chatBody = JObject.Parse(stub.Body);
+            Assert.AreEqual("Yoruba", (string)chatBody["language"]);
+            Assert.IsNull(chatBody["model"]);
+
+            Run(client.ChatAsync(new ChatRequest { messages = new[] { new ChatMessage { role = "user", content = "hi" } } }, CancellationToken.None));
+            Assert.IsNull(JObject.Parse(stub.Body)["language"], "null language is omitted");
         }
 
         [Test] public void ContractErrors_BecomeTypedExceptions()

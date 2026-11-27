@@ -4,13 +4,17 @@ var HypaDeviceTtsLibrary = {
         currentUtterance: null,
 
         pickVoice: function (targetLocale) {
+            if (typeof window === "undefined") return null;
             var synth = window.speechSynthesis;
             if (!synth || typeof synth.getVoices !== "function") return null;
+            if (!targetLocale || !targetLocale.trim()) return null;
+
             var voices = synth.getVoices() || [];
             if (!voices.length) return null;
 
-            var normalized = (targetLocale || "en-US").toLowerCase();
+            var normalized = targetLocale.trim().toLowerCase().replace("_", "-");
             var primary = normalized.split("-")[0];
+            if (!primary) return null;
 
             // Explicitly prefer localService === true so Chrome never stalls waiting for a cloud Google voice while offline.
             var localVoices = [];
@@ -32,17 +36,13 @@ var HypaDeviceTtsLibrary = {
                 return null;
             };
 
+            // Strict same-language match: never fall back to en-US or an unrelated voice.
             if (localVoices.length > 0) {
                 var localMatch = findIn(localVoices, normalized, primary);
                 if (localMatch) return localMatch;
-                var localEn = findIn(localVoices, "en-us", "en");
-                if (localEn) return localEn;
-                return localVoices[0];
             }
 
-            var anyMatch = findIn(voices, normalized, primary);
-            if (anyMatch) return anyMatch;
-            return findIn(voices, "en-us", "en");
+            return findIn(voices, normalized, primary);
         },
 
         notify: function (method, payload) {
@@ -69,27 +69,34 @@ var HypaDeviceTtsLibrary = {
         return 1;
     },
 
+    HypaDeviceTts_SupportsLanguage: function (localePtr) {
+        if (typeof window === "undefined" || !("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
+            return 0;
+        }
+        var locale = UTF8ToString(localePtr);
+        return HypaDeviceTtsState.pickVoice(locale) !== null ? 1 : 0;
+    },
+
     HypaDeviceTts_Speak: function (utteranceIdPtr, textPtr, localePtr) {
         if (typeof window === "undefined" || !("speechSynthesis" in window) || typeof SpeechSynthesisUtterance === "undefined") {
             return 0;
         }
         var id = UTF8ToString(utteranceIdPtr);
         var text = UTF8ToString(textPtr);
-        var locale = UTF8ToString(localePtr) || "en-US";
-        if (!text || !text.trim()) return 0;
+        var locale = UTF8ToString(localePtr);
+        if (!text || !text.trim() || !locale || !locale.trim()) return 0;
+
+        // Strict same-language gate: refuse to speak if no matching voice exists for this language.
+        var voice = HypaDeviceTtsState.pickVoice(locale);
+        if (!voice) return 0;
 
         try {
             var synth = window.speechSynthesis;
             synth.cancel();
 
             var utterance = new SpeechSynthesisUtterance(text);
-            utterance.lang = locale;
-
-            var voice = HypaDeviceTtsState.pickVoice(locale);
-            if (voice) {
-                utterance.voice = voice;
-                if (voice.lang) utterance.lang = voice.lang;
-            }
+            utterance.voice = voice;
+            utterance.lang = voice.lang || locale;
 
             utterance.onstart = function () {
                 HypaDeviceTtsState.notify("OnTtsStart", id);

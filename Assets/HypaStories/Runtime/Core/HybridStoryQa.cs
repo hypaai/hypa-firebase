@@ -14,7 +14,7 @@ namespace HypaStories
     public sealed class HybridStoryQa : IStoryQa
     {
         const int CloudMaxTokens = 30000, HypaMaxTokens = 1024;
-        public int DeadlineMs = 12000;
+        public int DeadlineMs = 25000;
         public string Mode => "hybrid";
 
         public RouteDecision Last { get; private set; }
@@ -106,7 +106,7 @@ namespace HypaStories
                     catch (Exception e)
                     {
                         if (NetworkStatus.IsNetworkError(e)) { _unreachable(); ctx.Online = false; }
-                        var next = Next(route, ctx, e, lang.Name, tried);
+                        var next = Next(route, ctx, e, lang.Name, tried, ask.NeedsTools, lang.Code);
                         Debug.LogWarning($"Hypa Stories: {route.Chip()} couldn't answer ({e.Message}); {(next == null ? "no other way to answer" : "trying " + next.Chip())}.");
                         if (next == null)
                         {
@@ -123,10 +123,11 @@ namespace HypaStories
         static string Key(RouteDecision d) => OnTheDevice(d) ? "device" : d.Route + "/" + d.Model;
         static bool OnTheDevice(RouteDecision d) => d.Route == Route.OnDevice || (d.Route == Route.Offline && d.Model == HybridRouter.OnDevice);
 
-        public static RouteDecision Next(RouteDecision failed, RouteContext ctx, Exception error, string languageName = null, ICollection<string> tried = null)
+        public static RouteDecision Next(RouteDecision failed, RouteContext ctx, Exception error, string languageName = null, ICollection<string> tried = null, bool needsTools = false, string languageCode = null)
         {
             var online = ctx.Online && ctx.Mode != AiMode.OnDeviceOnly;
-            var device = ctx.Mode != AiMode.CloudOnly && ctx.OnDeviceReady;
+            var deviceLang = string.IsNullOrEmpty(languageCode) || ctx.OnDeviceLangs.Contains(languageCode.Trim().ToLowerInvariant());
+            var device = ctx.Mode != AiMode.CloudOnly && ctx.OnDeviceReady && deviceLang;
             var cloud = online ? new RouteDecision(Route.CloudGemini, HybridRouter.Cloud,
                 failed.Route == Route.Hypa ? "Hypa couldn't answer, so Gemini did"
                 : error is WrongLanguageException ? "The device answered in the wrong language"
@@ -134,14 +135,14 @@ namespace HypaStories
             var hypa = online ? new RouteDecision(Route.Hypa, languageName ?? "Hypa",
                 failed.Route == Route.CloudGemini ? "Gemini couldn't answer, so Hypa did" : "Neither the device nor Gemini could answer, so Hypa did", 0) : null;
             var onDevice = !device ? null
-                : ctx.Online ? new RouteDecision(Route.OnDevice, ctx.OnDeviceName, "Gemini couldn't answer, so the device did", 0)
+                : ctx.Online ? new RouteDecision(Route.OnDevice, ctx.OnDeviceName, "Cloud couldn't answer, so the device did", 0)
                 : new RouteDecision(Route.Offline, HybridRouter.OnDevice, "Offline, so the model on this device answers", 0);
             var saved = new RouteDecision(Route.Offline, HybridRouter.SavedAnswers, ctx.Online ? "Nothing else could answer" : "Offline, and no model on this device", 0);
 
             RouteDecision[] order;
-            if (failed.Route == Route.Hypa) order = new[] { cloud, onDevice, saved };
-            else if (OnTheDevice(failed)) order = new[] { cloud, hypa, saved };
-            else if (failed.Route == Route.CloudGemini) order = new[] { onDevice, hypa, saved };
+            if (failed.Route == Route.Hypa) order = new[] { onDevice, saved };
+            else if (OnTheDevice(failed)) order = new[] { cloud, saved };
+            else if (failed.Route == Route.CloudGemini) order = needsTools ? new[] { hypa, onDevice, saved } : new[] { onDevice, saved };
             else return null;
             tried ??= new HashSet<string> { Key(failed) };
             foreach (var next in order)
@@ -165,20 +166,18 @@ namespace HypaStories
             {
                 case Route.CloudGemini:
                 {
-                    var prompt = StoryPrompt.Build(req, title, CloudMaxTokens, ctx.HypaLangs.Contains(lang.Code));
-                    if (ask.NeedsTools) Speak(await svc.Cloud.GenerateAsync(prompt.Text, Tools(), ct), say, null);
-                    else await Stream(svc.Cloud.StreamAsync(prompt.Text, ct), say, null, null, ct);
+                    if (ask.NeedsTools)
+                    {
+                        var prompt = StoryPrompt.Build(req, title, CloudMaxTokens, ctx.HypaLangs.Contains(lang.Code));
+                        Speak(await svc.Cloud.GenerateAsync(prompt.Text, Tools(), ct), say, null);
+                        return;
+                    }
+                    await AskProxyAsync(req, title, lang, say, ct);
                     return;
                 }
                 case Route.Hypa:
                 {
-                    var prompt = StoryPrompt.Build(req, title, CloudMaxTokens);
-                    var reply = await Proxy().ChatAsync(new ChatRequest
-                    {
-                        messages = new[] { new ChatMessage { role = "system", content = prompt.System }, new ChatMessage { role = "user", content = prompt.User } },
-                        maxTokens = HypaMaxTokens,
-                    }, ct);
-                    Speak(reply?.content, say, null);
+                    await AskProxyAsync(req, title, lang, say, ct);
                     return;
                 }
                 default:
@@ -188,6 +187,18 @@ namespace HypaStories
                     return;
                 }
             }
+        }
+
+        async Task AskProxyAsync(QaRequest req, string title, StoryLanguage lang, Action<string, int, bool> say, CancellationToken ct)
+        {
+            var prompt = StoryPrompt.Build(req, title, CloudMaxTokens);
+            var reply = await Proxy().ChatAsync(new ChatRequest
+            {
+                messages = new[] { new ChatMessage { role = "system", content = prompt.System }, new ChatMessage { role = "user", content = prompt.User } },
+                language = lang.HypaLabel,
+                maxTokens = HypaMaxTokens,
+            }, ct);
+            Speak(reply?.content, say, null);
         }
 
         static async Task Stream(IAsyncEnumerable<string> chunks, Action<string, int, bool> say, Func<string, bool> accept, string tail, CancellationToken ct)

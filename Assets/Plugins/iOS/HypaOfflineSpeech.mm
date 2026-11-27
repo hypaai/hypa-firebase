@@ -72,6 +72,33 @@ extern "C" void UnitySendMessage(const char* obj, const char* method, const char
     return NO;
 }
 
+- (BOOL)supportsLanguage:(NSString*)bcp47Locale {
+    if (bcp47Locale.length == 0) return NO;
+    if (@available(iOS 13.0, *)) {
+        SFSpeechRecognizerAuthorizationStatus status = [SFSpeechRecognizer authorizationStatus];
+        if (status == SFSpeechRecognizerAuthorizationStatusDenied ||
+            status == SFSpeechRecognizerAuthorizationStatusRestricted) {
+            return NO;
+        }
+        NSString* trimmed = [bcp47Locale stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (trimmed.length == 0) return NO;
+        NSString* normalized = [[trimmed lowercaseString] stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+        NSSet<NSLocale*>* supported = [SFSpeechRecognizer supportedLocales];
+        NSLocale* matched = nil;
+        for (NSLocale* loc in supported) {
+            NSString* locId = [[loc.localeIdentifier lowercaseString] stringByReplacingOccurrencesOfString:@"_" withString:@"-"];
+            if ([locId isEqualToString:normalized]) {
+                matched = loc;
+                break;
+            }
+        }
+        if (!matched) return NO;
+        SFSpeechRecognizer* recognizer = [[SFSpeechRecognizer alloc] initWithLocale:matched];
+        return recognizer != nil && recognizer.supportsOnDeviceRecognition;
+    }
+    return NO;
+}
+
 - (void)startWithGameObject:(NSString*)goName locale:(NSString*)bcp47Locale {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self teardownAll];
@@ -107,7 +134,12 @@ extern "C" void UnitySendMessage(const char* obj, const char* method, const char
 }
 
 - (void)beginRecognitionForLocale:(NSString*)bcp47Locale API_AVAILABLE(ios(13.0)) {
-    NSString* localeId = (bcp47Locale.length > 0) ? bcp47Locale : @"en-US";
+    NSString* localeId = [bcp47Locale stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (localeId.length == 0 || ![self supportsLanguage:localeId]) {
+        self.finished = YES;
+        [self sendMethod:@"OnSpeechError" payload:@"language_unavailable"];
+        return;
+    }
     NSLocale* locale = [[NSLocale alloc] initWithLocaleIdentifier:localeId];
     SFSpeechRecognizer* recognizer = [[SFSpeechRecognizer alloc] initWithLocale:locale];
 
@@ -229,9 +261,15 @@ bool HypaOfflineSpeech_IsAvailable(void) {
     return [[HypaOfflineSpeechBridge shared] isAvailable];
 }
 
+int HypaOfflineSpeech_SupportsLanguage(const char* locale) {
+    if (!locale) return 0;
+    NSString* nsLocale = [NSString stringWithUTF8String:locale];
+    return [[HypaOfflineSpeechBridge shared] supportsLanguage:nsLocale] ? 1 : 0;
+}
+
 void HypaOfflineSpeech_Start(const char* gameObjectName, const char* bcp47Locale) {
     NSString* goName = gameObjectName ? [NSString stringWithUTF8String:gameObjectName] : @"";
-    NSString* locale = bcp47Locale ? [NSString stringWithUTF8String:bcp47Locale] : @"en-US";
+    NSString* locale = bcp47Locale ? [NSString stringWithUTF8String:bcp47Locale] : @"";
     [[HypaOfflineSpeechBridge shared] startWithGameObject:goName locale:locale];
 }
 
