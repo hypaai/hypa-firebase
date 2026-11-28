@@ -589,7 +589,7 @@ namespace HypaCore.Offline
             ResolveActive(false, default);
 
             var id = "w" + Interlocked.Increment(ref _seq);
-            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tcs = new TaskCompletionSource<bool>();
             _activeId = id;
             _pending = tcs;
 

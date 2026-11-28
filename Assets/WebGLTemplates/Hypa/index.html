@@ -33,7 +33,7 @@
       window.addEventListener("unhandledrejection", function (e) {
         var r = e && e.reason;
         var s = r && (r.stack || r.message || String(r)) || "";
-        if ((r && r.name === "AbortError" && s.indexOf("firebase-firestore") !== -1)
+        if ((r && r.name === "AbortError" && (s.indexOf("firebase-firestore") !== -1 || s.indexOf("firebase-bridge.js") !== -1))
             || s.indexOf("reCAPTCHA") !== -1 || s.indexOf("recaptcha") !== -1
             || s.indexOf("chrome-extension://") !== -1
             || (navigator.onLine === false && r && r.name === "TypeError" && s.indexOf("Failed to fetch") !== -1)) {

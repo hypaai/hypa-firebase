@@ -37,7 +37,7 @@ namespace HypaCore.Hybrid.Web
 
         sealed class Pending
         {
-            public readonly TaskCompletionSource<JToken> Done = new TaskCompletionSource<JToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            public readonly TaskCompletionSource<JToken> Done = new TaskCompletionSource<JToken>();
             public readonly Queue<JToken> Chunks = new Queue<JToken>();
             public TaskCompletionSource<bool> Arrived;
         }
@@ -74,9 +74,11 @@ namespace HypaCore.Hybrid.Web
                 {
                     if (p.Chunks.Count > 0) { yield return p.Chunks.Dequeue(); continue; }
                     if (p.Done.Task.IsCompleted) { await p.Done.Task; yield break; } // rethrows a JS error
-                    p.Arrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var arrived = new TaskCompletionSource<bool>();
+                    p.Arrived = arrived;
+                    if (p.Chunks.Count > 0 || p.Done.Task.IsCompleted) continue;
                     using (ct.Register(() => Abandon(id, p)))
-                        await Task.WhenAny(p.Arrived.Task, p.Done.Task);
+                        await arrived.Task;
                     ct.ThrowIfCancellationRequested();
                 }
             }
