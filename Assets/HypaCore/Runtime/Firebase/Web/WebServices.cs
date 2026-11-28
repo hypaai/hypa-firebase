@@ -42,7 +42,7 @@ namespace HypaCore.Hybrid.Web
             JObject config;
             if (UsesEmulators(Application.absoluteURL))
             {
-                Debug.Log($"Hypa: using the Firebase emulators ({EmulatorProject}). Add ?firebase=live to the URL for the real project.");
+                Debug.Log($"Hypa: using the Firebase emulators ({EmulatorProject}) because the URL asks for ?firebase=emulators.");
                 config = EmulatorConfig();
             }
             else config = Config(HypaConfig.ClientConfig());
@@ -86,14 +86,16 @@ namespace HypaCore.Hybrid.Web
         }
 
         /// <summary>
-        /// True for a page on this computer (localhost, 127.0.0.1) or on the local network (a private IPv4 address or a .local
-        /// name: phones on the same Wi-Fi opening the emulators' build), unless its URL asks for <c>firebase=live</c>.
+        /// True only for a page on this computer or the local network (localhost, a private IPv4 address, a .local name) whose URL
+        /// asks for <c>?firebase=emulators</c>. Every other page, localhost included, uses the live project, so a local build and
+        /// the phones and headsets share one database (rooms, progress). The live project from a local page needs the App Check
+        /// debug token (tools/appcheck-debug.py web) and the Hypa proxy served locally (docs/story-circle.md).
         /// </summary>
         public static bool UsesEmulators(string pageUrl)
         {
             if (!Uri.TryCreate(pageUrl, UriKind.Absolute, out var uri)) return false;
             if (!HypaConfig.IsLocalHost(uri.Host)) return false;
-            return uri.Query.IndexOf("firebase=live", StringComparison.OrdinalIgnoreCase) < 0;
+            return uri.Query.IndexOf("firebase=emulators", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>Init arguments for the emulators: placeholder app values (the emulators accept any) and no App Check.</summary>

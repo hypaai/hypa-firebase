@@ -33,17 +33,34 @@ Without a Realtime Database URL in the config, every platform plays on `FakeRoom
 
 Only the host's pause, previous and next buttons work; the guest follows.
 
+## 0. A local web build on the live project (the default)
+
+A web page served from this Mac or the local network uses the live `hypa-firebase` project, the same database as the phones,
+the Quest and https://hypa-firebase.web.app, so a circle made on any of them can be joined from any other. It needs, once, the
+live web config and the shared App Check debug token in the git-ignored local config, and the Hypa proxy served locally (the live
+proxy refuses local pages):
+
+```sh
+python3 tools/appcheck-debug.py register   # once: the debug token, registered for web, iOS, Android and Quest
+python3 tools/appcheck-debug.py web        # the live web config + token, in hypa_client_config_local.json (git-ignored)
+python3 tools/appcheck-debug.py ios        # (and android / quest) the same for the apps on connected devices
+tools/build.sh web
+firebase emulators:start --project hypa-firebase --only functions,firestore,hosting   # the proxy and its quota are local; the app uses live Firebase
+```
+
+Open `http://localhost:5002`. Never deploy a build made with the local config: it carries the debug token.
+
 ## 1. Two players on one Mac, no cloud (the emulators)
 
-The web build on localhost uses the Firebase emulators by itself (add `?firebase=live` for the real project).
+Add `?firebase=emulators` to a local page's URL to use the Firebase emulators instead of the live project.
 
 ```sh
 tools/build.sh web                                  # Builds/Web
 npx --prefix firebase/tests firebase emulators:start --only auth,database,firestore,functions,hosting --project demo-hypa
 ```
 
-Open `http://localhost:5002` in a normal Chrome window and in an incognito window (two accounts). Create in one, join in the other with
-the code or with `http://localhost:5002/circle/ABCDE`. The emulator UI at `http://localhost:4000` shows `rooms/…` live. Speech and
+Open `http://localhost:5002/?firebase=emulators` in a normal Chrome window and in an incognito window (two accounts). Create in one,
+join in the other with the code or with `http://localhost:5002/circle/ABCDE?firebase=emulators`. The emulator UI at `http://localhost:4000` shows `rooms/…` live. Speech and
 answers need the Hypa proxy (`functions/`, see `docs/hypa-proxy.md`): a page on this machine or the local network calls the proxy
 on its own origin (Hosting rewrites `/hypa/**` to the Functions emulator, which reads the dev key from `functions/.secret.local`),
 never the live one, which refuses local pages (CORS). Without `functions` lines play silently but stay in step.
@@ -59,8 +76,7 @@ ipconfig getifaddr en0                  # the Mac's Wi-Fi address, e.g. 172.20.1
 ```
 
 `firebase.lan.json` is `firebase.json` with the emulators listening on the network (`0.0.0.0`). On each device open
-`http://<the Mac's address>:5002` in Chrome (the Mac itself can use the same address or localhost). A page on a private address uses
-the emulators by itself, like localhost. The Mac's firewall may ask to allow incoming connections for Java and Node: allow them.
+`http://<the Mac's address>:5002/?firebase=emulators` in Chrome (the Mac itself can use the same address or localhost). The Mac's firewall may ask to allow incoming connections for Java and Node: allow them.
 Limits: microphone questions need https (pick a suggested question instead); speech needs the Functions emulator and a dev
 Hypa key; the Android and Quest apps (not their browsers) can't reach the emulators, they need the real project.
 

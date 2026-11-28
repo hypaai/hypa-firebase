@@ -179,8 +179,8 @@ def write_web():
     with os.fdopen(fd, "w") as f:
         json.dump(config, f, indent=2)
     print("web: wrote hypa_client_config_local.json (git-ignored). Build the web player (tools/build.sh web), serve it with\n"
-          "     firebase emulators:start --project hypa-firebase --only functions,hosting\n"
-          "     and open http://localhost:5002/?firebase=live . Never deploy that build: it carries the debug token.")
+          "     firebase emulators:start --project hypa-firebase --only functions,firestore,hosting\n"
+          "     and open http://localhost:5002 (live is the default; ?firebase=emulators for the emulators). Never deploy that build: it carries the debug token.")
 
 
 def adb_devices():

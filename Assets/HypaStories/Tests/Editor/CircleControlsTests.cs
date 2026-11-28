@@ -17,6 +17,10 @@ namespace HypaStories.Tests
 
         [SetUp] public void SetUp()
         {
+            // as SpiritBoxingTests: the project's assets with no icon textures (setting one makes a material, an error in edit mode)
+            var assets = UnityEngine.Object.Instantiate(UnityEditor.AssetDatabase.LoadAssetAtPath<StoryAssets>("Assets/HypaStories/StoryAssets.asset"));
+            assets.icons = new Texture2D[0];
+            Kit.Init(assets);
             _ui = new GameObject("UI");
             _prev = _pause = _next = _blocked = 0;
             _player = new PlayerView(_ui.transform, () => _prev++, () => _pause++, () => _next++, null, () => { }, () => { }, () => { }, q => { });
