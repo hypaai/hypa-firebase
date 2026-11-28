@@ -189,7 +189,6 @@ namespace HypaCore.Hybrid
                 case ProxyApi.ErrorBadRequest:
                 case ProxyApi.ErrorTooLarge:
                 case ProxyApi.ErrorNotFound:
-<<<<<<< HEAD
                 case ProxyApi.ErrorMethodNotAllowed:
                     kind = HypaErrorKind.BadRequest;
                     break;
@@ -215,12 +214,6 @@ namespace HypaCore.Hybrid
                 default:
                     kind = Status == 0 ? HypaErrorKind.Offline : Status >= 500 ? HypaErrorKind.Server : HypaErrorKind.BadRequest;
                     break;
-=======
-                case ProxyApi.ErrorMethodNotAllowed: kind = HypaErrorKind.BadRequest; break;
-                // tool_error: Hypa ran and refused (e.g. a voice the model doesn't have), not a passing failure
-                case ProxyApi.ErrorUpstream: kind = Status == 0 ? HypaErrorKind.Offline : Details?.reason == "tool_error" ? HypaErrorKind.ToolError : HypaErrorKind.Server; break;
-                default: kind = HypaErrorKind.Server; break;
->>>>>>> origin/main
             }
             return new HypaException(kind, Message, Status, Code, this);
         }
