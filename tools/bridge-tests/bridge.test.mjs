@@ -13,6 +13,12 @@ const me = { name: "Ada", platform: "web" };
 
 let loads = 0, warnings = [], events = [];
 console.warn = (m) => warnings.push(String(m));
+const stored = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (stored.has(k) ? stored.get(k) : null),
+  setItem: (k, v) => stored.set(k, String(v)),
+  removeItem: (k) => stored.delete(k),
+};
 
 /** A fresh bridge (module state and all), initialised against the fake. */
 async function bridge(config = {}) {
@@ -33,7 +39,7 @@ function seedRoom(code = "HJKLM", players = { friend: { name: "F", platform: "we
   seed("rooms/" + code, { host: "friend", storyId: "s1", language: "yo", state: "lobby", createdAt, players });
 }
 
-beforeEach(() => { reset(); warnings = []; events = []; });
+beforeEach(() => { reset(); stored.clear(); warnings = []; events = []; });
 
 describe("the player's own identity", () => {
   it("an anonymous player with a working token hosts as themselves, and no link is written", async () => {
@@ -570,6 +576,43 @@ describe("story results", () => {
     assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 80);
     assert.equal(fake.docs["users/player/stories/s"].finished, true);
     assert.equal(fake.docs["users/player/stories/s"].lastLineId, "end");
+  });
+
+  it("an offline save is still there after a reload", async () => {
+    fake.docs["users/player/stories/s"] = { storyId: "s", finished: false, bestGameScore: 80, gamePlays: 1, updatedAt: 1 };
+    fake.txCode = "unavailable";
+    const c = await bridge();
+    await c("saveStory", { storyId: "s", finished: true, bestGameScore: 100, gamePlays: 2, lastLineId: "end", updatedAt: 4 });
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 80, "nothing is written while offline");
+    const queued = JSON.parse(localStorage.getItem("hypa.stories.pending"));
+    assert.equal(queued["player\ns"].bestGameScore, 100);
+    assert.equal(queued["player\ns"].finished, true);
+    const kept = localStorage.getItem("hypa.stories.pending");
+    const server = fake.docs["users/player/stories/s"];
+    reset(); // a new page: Firebase apps start over, the saved queue and the server document stay
+    localStorage.setItem("hypa.stories.pending", kept);
+    fake.docs["users/player/stories/s"] = server;
+    const reloaded = await bridge();
+    const saved = await reloaded("getStory", { storyId: "s" });
+    assert.equal(saved.bestGameScore, 100);
+    assert.equal(saved.finished, true);
+    assert.equal(saved.lastLineId, "end");
+    assert.equal(localStorage.getItem("hypa.stories.pending"), null);
+  });
+
+  it("a save that arrives while another is sending is sent too", async () => {
+    let release;
+    fake.txHold = new Promise((r) => { release = r; });
+    const c = await bridge();
+    const first = c("saveStory", { storyId: "s", finished: false, bestGameScore: 10, gamePlays: 1, updatedAt: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    const second = c("saveStory", { storyId: "s", finished: true, bestGameScore: 40, gamePlays: 1, lastLineId: "end", updatedAt: 2 });
+    release();
+    await Promise.all([first, second]);
+    const saved = fake.docs["users/player/stories/s"];
+    assert.equal(saved.bestGameScore, 40);
+    assert.equal(saved.finished, true);
+    assert.equal(saved.lastLineId, "end");
   });
 
   it("two saves at once keep the higher score", async () => {

@@ -175,6 +175,11 @@ namespace HypaStories
                     RememberAccount(_accountUid);
                     _ = PushAsync(local, _generation);
                     break;
+                default:
+                    // Already the same, so nothing was saved or loaded. Still record the account: a later sign-in on
+                    // Home has to know this character belongs here, or a newer local copy is uploaded over Google.
+                    if (!switched) RememberAccount(_accountUid);
+                    break;
             }
         }
 

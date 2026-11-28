@@ -107,7 +107,7 @@ function init(config, ctx) {
   if (typeof self.addEventListener === "function") self.addEventListener("online", () => flushStories());
   // Resolves once the cached user (if any) is restored, so a returning player keeps their anonymous uid.
   ready = auth.authStateReady();
-  return ready.then(() => null);
+  return ready.then(() => flushStories()); // a score saved offline in an earlier visit merges now that the page is open
 }
 
 /** This machine or the local network (HypaConfig.IsLocalHost): the only pages that may use an App Check debug token. */
@@ -820,7 +820,8 @@ async function roomSetClock({ clock }) {
 }
 // Story results and saved words (G08): users/{uid}/stories/{storyId} and users/{uid}/words/{wordId}. Reads fall back to the
 // local cache offline. A story result is merged in a transaction, so two saves keep the higher score. Offline, the result
-// waits and that merge runs once the connection is back: writing the cache now would replace another device's higher score.
+// is kept in localStorage and that merge runs once the connection is back, including after a reload. Writing the cache
+// now would replace another device's higher score.
 async function readDoc(ref) {
   try { return await getDoc(ref); } catch { return await getDocFromCache(ref).catch(() => null); }
 }
@@ -846,34 +847,86 @@ function mergeStory(a, b) {
   return merged;
 }
 
-// storyId results waiting to be merged on the server. The key is uid + story id.
+// storyId results waiting to be merged on the server. The key is uid + story id. Kept in localStorage so a reload
+// before the connection returns does not drop a finished story or a best score.
+const PENDING_KEY = "hypa.stories.pending";
 const pendingStories = new Map();
+let pendingLoaded = false;
+
+function storyStore() {
+  try {
+    const store = globalThis.localStorage;
+    if (store && typeof store.getItem === "function") return store;
+  } catch { /* a private window can refuse storage */ }
+  return null;
+}
+
+function loadPending() {
+  if (pendingLoaded) return;
+  pendingLoaded = true;
+  const store = storyStore();
+  if (!store) return;
+  let saved = null;
+  try { saved = JSON.parse(store.getItem(PENDING_KEY) || "null"); } catch { return; }
+  if (!saved || typeof saved !== "object") return;
+  for (const [key, result] of Object.entries(saved)) {
+    if (result && result.storyId) pendingStories.set(key, mergeStory(pendingStories.get(key) || null, result));
+  }
+}
+
+function savePending() {
+  const store = storyStore();
+  if (!store) return;
+  try {
+    if (pendingStories.size === 0) store.removeItem(PENDING_KEY);
+    else {
+      const saved = {};
+      for (const [key, result] of pendingStories) saved[key] = result;
+      store.setItem(PENDING_KEY, JSON.stringify(saved));
+    }
+  } catch { /* storage full: the in-memory queue still retries this visit */ }
+}
 
 function queueStory(uid, result) {
+  loadPending();
   const key = uid + "\n" + result.storyId;
   pendingStories.set(key, mergeStory(pendingStories.get(key) || null, result));
+  savePending();
+  if (flushing) flushAgain = true;
 }
 
 let flushing = null;
-function flushStories() {
-  if (flushing) return flushing;
-  flushing = (async () => {
-    for (const key of [...pendingStories.keys()]) {
-      const writing = pendingStories.get(key);
-      const split = key.indexOf("\n");
-      const story = doc(db, "users", key.slice(0, split), "stories", key.slice(split + 1));
-      try {
-        await runTransaction(db, async (tx) => {
-          const snap = await tx.get(story);
-          tx.set(story, mergeStory(snap.exists() ? snap.data() : null, pendingStories.get(key) || writing));
-        });
-        if (pendingStories.get(key) === writing) pendingStories.delete(key);
-      } catch (e) {
-        if (e.code === "unavailable") return; // still offline: keep the queue and merge when the connection returns
-        console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
-        if (pendingStories.get(key) === writing) pendingStories.delete(key);
-      }
+let flushAgain = false;
+
+async function sendPending() {
+  for (const key of [...pendingStories.keys()]) {
+    const writing = pendingStories.get(key);
+    const split = key.indexOf("\n");
+    const story = doc(db, "users", key.slice(0, split), "stories", key.slice(split + 1));
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(story);
+        tx.set(story, mergeStory(snap.exists() ? snap.data() : null, pendingStories.get(key) || writing));
+      });
+      if (pendingStories.get(key) === writing) { pendingStories.delete(key); savePending(); }
+    } catch (e) {
+      if (e.code === "unavailable") return false; // still offline: keep the queue and merge when the connection returns
+      console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
+      if (pendingStories.get(key) === writing) { pendingStories.delete(key); savePending(); }
     }
+  }
+  return true;
+}
+
+function flushStories() {
+  loadPending();
+  if (flushing) { flushAgain = true; return flushing; }
+  flushing = (async () => {
+    // A result saved while a send is in flight is not in that send. Loop until the queue caught up, or the network is down.
+    do {
+      flushAgain = false;
+      if (!await sendPending()) return;
+    } while (flushAgain && pendingStories.size);
   })().finally(() => { flushing = null; });
   return flushing;
 }

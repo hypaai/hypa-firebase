@@ -32,6 +32,7 @@ export function reset() {
     docs: {},             // Firestore path -> document (what a transaction reads)
     cache: {},            // a possibly stale local cache; an offline save must not write this over docs
     txCode: null,         // when set, runTransaction fails with this code
+    txHold: null,         // a promise runTransaction waits on, so a test can queue another save mid-send
     txTail: null,         // transactions run one after another
   });
 }
@@ -110,6 +111,7 @@ export async function getDocFromCache(ref) {
 export async function setDoc(ref, data) { if (ref) fake.docs[ref.path] = data; }
 export async function runTransaction(_db, update) {
   if (fake.txCode) throw err(fake.txCode);
+  if (fake.txHold) await fake.txHold;
   const run = (fake.txTail || Promise.resolve()).then(async () => {
     let written = null;
     await update({
