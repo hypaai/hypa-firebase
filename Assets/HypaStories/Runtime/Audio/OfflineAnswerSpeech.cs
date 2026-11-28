@@ -48,7 +48,7 @@ namespace HypaStories
             _useDeviceVoice = useDeviceVoice ?? (() => false);
             _onDeviceVoiceChanged = onDeviceVoiceChanged;
             _clockMs = clockMs ?? (() => Time.realtimeSinceStartupAsDouble * 1000.0);
-            _delayAsync = delayAsync ?? ((d, ct) => Task.Delay(d, ct));
+            _delayAsync = delayAsync ?? ((d, ct) => HypaCore.HypaAsync.Delay((int)Math.Ceiling(d.TotalMilliseconds), ct));
         }
 
         public async Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct)

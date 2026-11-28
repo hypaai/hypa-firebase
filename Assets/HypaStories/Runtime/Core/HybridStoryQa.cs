@@ -39,7 +39,7 @@ namespace HypaStories
         {
             _services = services ?? (() => HybridServices.Current);
             _makeProxy = proxy ?? (() => HypaProxyClient.FromConfig());
-            _online = online ?? (() => NetworkStatus.Online);
+            _online = online ?? (() => HypaCore.Offline.NetworkMonitor.Current.IsOnline && NetworkStatus.Online);
             _unreachable = unreachable ?? (() => NetworkStatus.MarkUnreachable());
             _mode = mode ?? (() => HypaSettings.AiMode);
             _share = shareStats ?? (() => HypaSettings.ShareRouteStats);
