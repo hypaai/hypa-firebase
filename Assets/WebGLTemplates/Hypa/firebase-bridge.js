@@ -48,9 +48,10 @@ function init(config, ctx) {
   if (usingEmulators && !config.firebase.authDomain) config.firebase.authDomain = config.firebase.projectId + ".firebaseapp.com";
   const app = initializeApp(config.firebase);
   // The emulators do not check App Check, so it stays off there. The real project on localhost (?firebase=live) uses the
-  // App Check debug provider: register the token printed in the console in the Firebase console.
+  // App Check debug provider: register the token printed in the console in the Firebase console. tools/live-web.mjs can
+  // hand the page one fixed token (APPCHECK_DEBUG_TOKEN), so every browser and window on this machine shares it.
   if (!config.emulators) {
-    if (location.hostname === "localhost" || location.hostname === "127.0.0.1") self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+    if (location.hostname === "localhost" || location.hostname === "127.0.0.1") self.FIREBASE_APPCHECK_DEBUG_TOKEN = self.HYPA_APPCHECK_DEBUG_TOKEN || true;
     if (config.recaptchaEnterpriseSiteKey) {
       appCheck = initializeAppCheck(app, {
         provider: new ReCaptchaEnterpriseProvider(config.recaptchaEnterpriseSiteKey), isTokenAutoRefreshEnabled: true,
