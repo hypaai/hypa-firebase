@@ -94,7 +94,7 @@ namespace HypaFirebase.Tests
         {
             _swift.Replies.Add((2, code));
             var e = Assert.Throws<OnDeviceModelException>(() => Run(new AppleFoundationModel().GenerateAsync("Hi", default)));
-            Assert.AreEqual(code, e.Code);
+            Assert.AreEqual(code, e.Reason);
         }
 
         [Test]
@@ -130,7 +130,7 @@ namespace HypaFirebase.Tests
             _swift.Replies.AddRange(new[] { (0, "Once "), (2, "guardrail") });
             var seen = new List<string>();
             var e = Assert.Throws<OnDeviceModelException>(() => Run(Read()));
-            Assert.AreEqual("guardrail", e.Code);
+            Assert.AreEqual("guardrail", e.Reason);
             Assert.AreEqual(new[] { "Once " }, seen);
 
             async Task<bool> Read()

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -72,18 +73,33 @@ namespace HypaCore.Hybrid
         {
             public RoomInfo Info;
             public RoomClock Clock;
+            public int Answers;
             public readonly Dictionary<string, RoomPlayer> Players = new Dictionary<string, RoomPlayer>();
             public readonly List<FakeRoomSync> Clients = new List<FakeRoomSync>();
         }
 
         internal readonly Dictionary<string, Room> Rooms = new Dictionary<string, Room>();
 
-        /// <summary>For tests: the player's connection drops, as <c>onDisconnect</c> would report it.</summary>
+        /// <summary>
+        /// For tests: the player's connection drops, as <c>onDisconnect</c> would report it. If it was the host, the next player
+        /// takes the room, as the real clients do (<see cref="RoomHandover"/>).
+        /// </summary>
         public void Disconnect(string code, string uid)
         {
             if (!Rooms.TryGetValue(code, out var room) || !room.Players.TryGetValue(uid, out var p)) return;
             p.online = false;
             foreach (var c in room.Clients.ToArray()) c.RaisePlayers(room);
+            if (room.Info.host == uid) HandOver(room);
+        }
+
+        /// <summary>Gives the room to the next online player. False (and nothing changes) if there is none.</summary>
+        internal bool HandOver(Room room)
+        {
+            var next = RoomHandover.NextHost(room.Players, room.Info.host);
+            if (next == null) return false;
+            room.Info.host = next;
+            foreach (var c in room.Clients.ToArray()) c.RaiseRoom(room);
+            return true;
         }
 
         /// <summary>For tests: what the scheduled cleanup does to rooms older than <see cref="RoomCode.LifetimeMs"/>.</summary>
@@ -124,6 +140,7 @@ namespace HypaCore.Hybrid
         public event Action<RoomClock> ClockChanged;
         public event Action<IReadOnlyDictionary<string, RoomPlayer>> PlayersChanged;
         public event Action<string, PoseFrame> PoseReceived;
+        public event Action<RoomAnswer> AnswerReceived;
         public event Action<string, GameResult> GameResultReceived;
         public event Action Closed;
 
@@ -157,7 +174,7 @@ namespace HypaCore.Hybrid
             else
             {
                 seat = -1;
-                for (int s = 0; s < 2 && seat < 0; s++) { bool taken = false; foreach (var p in room.Players.Values) taken |= p.seat == s; if (!taken) seat = s; }
+                for (int s = 0; s < RoomSeats.MaxPlayers && seat < 0; s++) { bool taken = false; foreach (var p in room.Players.Values) taken |= p.seat == s; if (!taken) seat = s; }
                 if (seat < 0) throw new RoomException(RoomError.Full, "Room " + normalized + " is full.");
             }
             room.Players[_uid] = Seat(me, seat);
@@ -172,9 +189,11 @@ namespace HypaCore.Hybrid
         public Task LeaveAsync()
         {
             if (Code == null || !_server.Rooms.TryGetValue(Code, out var room)) { Code = null; return Task.CompletedTask; }
-            if (room.Info.host == _uid) { _server.Close(Code); return Task.CompletedTask; }
+            var wasHost = room.Info.host == _uid;
+            if (wasHost && RoomHandover.NextHost(room.Players, _uid) == null) { _server.Close(Code); return Task.CompletedTask; } // nobody is left
             room.Players.Remove(_uid);
             room.Clients.Remove(this);
+            if (wasHost) _server.HandOver(room);
             RaiseClosed();
             foreach (var c in room.Clients.ToArray()) c.RaisePlayers(room);
             return Task.CompletedTask;
@@ -215,11 +234,43 @@ namespace HypaCore.Hybrid
             foreach (var c in room.Clients.ToArray()) if (c != this) c.PoseReceived?.Invoke(_uid, pose);
         }
 
+        public Task SendAnswerAsync(RoomAnswer sentence)
+        {
+            var room = Mine();
+            if (sentence == null || string.IsNullOrEmpty(sentence.text) || sentence.text.Length > RoomAnswer.MaxTextLength)
+                throw new ArgumentException("An answer sentence is 1 to " + RoomAnswer.MaxTextLength + " characters.");
+            if (!room.Players[_uid].handUp) throw new RoomException(RoomError.NotYourTurn, "Raise your hand before answering.");
+            room.Answers++;
+            var sent = new RoomAnswer { uid = _uid, q = sentence.q, i = sentence.i, text = sentence.text, last = sentence.last };
+            foreach (var c in room.Clients.ToArray()) if (c != this) c.AnswerReceived?.Invoke(Copy(sent));
+            return Task.CompletedTask;
+        }
+
+        /// <summary>While set, <see cref="SubmitGameAsync"/> keeps results until <see cref="ReleaseGameResults"/>.</summary>
+        public bool HoldGameResults;
+        readonly List<GameResult> _heldGame = new List<GameResult>();
+
         public Task SubmitGameAsync(GameResult result)
         {
             var room = Mine();
-            foreach (var c in room.Clients.ToArray()) c.GameResultReceived?.Invoke(_uid, result);
+            if (HoldGameResults) { _heldGame.Add(result); return Task.CompletedTask; }
+            BroadcastGame(room, result);
             return Task.CompletedTask;
+        }
+
+        /// <summary>Delivers results held by <see cref="HoldGameResults"/>, then turns holding off.</summary>
+        public void ReleaseGameResults()
+        {
+            HoldGameResults = false;
+            if (Code == null || !_server.Rooms.TryGetValue(Code, out var room)) { _heldGame.Clear(); return; }
+            var held = _heldGame.ToArray();
+            _heldGame.Clear();
+            foreach (var result in held) BroadcastGame(room, result);
+        }
+
+        void BroadcastGame(FakeRoomServer.Room room, GameResult result)
+        {
+            foreach (var c in room.Clients.ToArray()) c.GameResultReceived?.Invoke(_uid, result);
         }
 
         internal void RaisePlayers(FakeRoomServer.Room room)
@@ -230,6 +281,8 @@ namespace HypaCore.Hybrid
         }
 
         internal void RaiseClosed() { Code = null; Closed?.Invoke(); }
+
+        internal void RaiseRoom(FakeRoomServer.Room room) => RoomChanged?.Invoke(Copy(room.Info));
 
         FakeRoomServer.Room Mine()
         {
@@ -247,6 +300,7 @@ namespace HypaCore.Hybrid
         static RoomPlayer Seat(RoomPlayer me, int seat) => new RoomPlayer { name = me?.name, platform = me?.platform, seat = seat, online = true, handUp = me != null && me.handUp };
         static RoomPlayer Copy(RoomPlayer p) => new RoomPlayer { name = p.name, platform = p.platform, seat = p.seat, online = p.online, handUp = p.handUp };
         static RoomInfo Copy(RoomInfo i) => new RoomInfo { host = i.host, storyId = i.storyId, language = i.language, state = i.state, createdAt = i.createdAt };
+        static RoomAnswer Copy(RoomAnswer a) => new RoomAnswer { uid = a.uid, q = a.q, i = a.i, text = a.text, last = a.last };
         static RoomClock Copy(RoomClock c) => new RoomClock { lineIndex = c.lineIndex, startedAtServerMs = c.startedAtServerMs, paused = c.paused };
     }
 
@@ -254,11 +308,17 @@ namespace HypaCore.Hybrid
     {
         public bool Available { get; set; }
         public string Reply = "This is a fake on-device answer.";
+        public string Status;
+        public string LastPrompt;
 
-        public Task<string> StatusAsync() => Task.FromResult(Available ? "available" : "unavailable");
+        public Task<string> StatusAsync() => Task.FromResult(Status ?? (Available ? "available" : "unavailable"));
         public Task<string> GenerateAsync(string prompt, CancellationToken ct)
-            => Available ? Task.FromResult(Reply) : throw new InvalidOperationException("No on-device model.");
-        public IAsyncEnumerable<string> StreamAsync(string prompt, CancellationToken ct) => Words(Reply, Available, ct);
+        {
+            LastPrompt = prompt;
+            return Available ? Task.FromResult(Reply) : throw new InvalidOperationException("No on-device model.");
+        }
+
+        public IAsyncEnumerable<string> StreamAsync(string prompt, CancellationToken ct) { LastPrompt = prompt; return Words(Reply, Available, ct); }
 
         internal static async IAsyncEnumerable<string> Words(string reply, bool available, [EnumeratorCancellation] CancellationToken ct)
         {
@@ -276,8 +336,41 @@ namespace HypaCore.Hybrid
     public sealed class FakeCloudModel : ICloudModel
     {
         public string Reply = "This is a fake cloud answer.";
+        public Exception Error;
+        public string LastPrompt;
+        public string CallTool;
+        public Dictionary<string, string> CallArgs = new Dictionary<string, string>();
+        public Func<string, string> ReplyAfterTool = result => result;
+        public readonly List<string> ToolResults = new List<string>();
 
-        public Task<string> GenerateAsync(string prompt, CancellationToken ct) => Task.FromResult(Reply);
-        public IAsyncEnumerable<string> StreamAsync(string prompt, CancellationToken ct) => FakeOnDeviceModel.Words(Reply, true, ct);
+        public Task<string> GenerateAsync(string prompt, CancellationToken ct)
+        {
+            LastPrompt = prompt;
+            return Error != null ? Task.FromException<string>(Error) : Task.FromResult(Reply);
+        }
+
+        public IAsyncEnumerable<string> StreamAsync(string prompt, CancellationToken ct)
+        {
+            LastPrompt = prompt;
+            if (Error != null) throw Error;
+            return FakeOnDeviceModel.Words(Reply, true, ct);
+        }
+
+        public async Task<string> GenerateAsync(string prompt, IReadOnlyList<CloudTool> tools, CancellationToken ct)
+        {
+            LastPrompt = prompt;
+            if (Error != null) throw Error;
+            var tool = CallTool == null ? null : tools?.FirstOrDefault(t => t.Name == CallTool);
+            if (tool == null) return Reply;
+            var result = await tool.Run(CallArgs, ct).ConfigureAwait(false);
+            ToolResults.Add(result);
+            return ReplyAfterTool(result);
+        }
+    }
+
+    public sealed class FakeRouteLog : IRouteLog
+    {
+        public readonly List<RouteEvent> Events = new List<RouteEvent>();
+        public void Log(RouteEvent e) => Events.Add(e);
     }
 }

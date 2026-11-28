@@ -9,13 +9,6 @@ using UnityEngine;
 
 namespace HypaFirebase.Native
 {
-    /// <summary>An error from Apple's on-device model: "unavailable", "too_long", "guardrail", "unsupported_language", "busy", "cancelled" or "failed".</summary>
-    public sealed class OnDeviceModelException : Exception
-    {
-        public string Code { get; }
-        public OnDeviceModelException(string code) : base($"On-device model: {code}") { Code = code; }
-    }
-
     /// <summary>
     /// Apple's on-device model (Foundation Models, iOS 26 with Apple Intelligence) through Assets/Plugins/iOS/HypaFoundationModels.swift
     /// (docs/ios-on-device.md). Every answer is generated on the device, so the route chip can say so. When the model is not ready

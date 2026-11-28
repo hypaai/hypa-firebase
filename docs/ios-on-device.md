@@ -32,7 +32,7 @@ No Objective-C shim and no `UnitySendMessage`: Swift exports C functions directl
 
 `AppleFoundationModel.UnavailableReason` gives a line for the help card for 2, 3 and 4. Apple downloads the model itself, so there is no download button on iOS.
 
-Errors (`OnDeviceModelException.Code`), and what the router should do with each, which is to use the cloud for all of them:
+Errors (`OnDeviceModelException.Reason`, the same exception as Android's), and what the router should do with each, which is to use the cloud for all of them:
 
 | Code | When |
 | -- | -- |
