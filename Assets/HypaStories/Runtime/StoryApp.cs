@@ -93,6 +93,7 @@ namespace HypaStories
         // the circle you are in, or left while a friend stayed: kept on the device so a reload or crash offers the way back
         readonly CircleRejoin _rejoin = new CircleRejoin(SaveRejoin);
         bool _rejoining;
+        bool _hostResume;
         Coroutine _followHost;
         KitGroup _rejoinChip;
         TMPro.TextMeshPro _rejoinText;
@@ -680,6 +681,8 @@ namespace HypaStories
 
         void Play(int i)
         {
+            var resume = _hostResume;
+            _hostResume = false;
             if (_busy || _screen != Screen.List) return;
             _busy = true; _active = i;
             var st = _list.StoryAt(i);
@@ -690,7 +693,7 @@ namespace HypaStories
                 return;
             }
             if (_circlePick) { _circlePick = false; HideRoomNote(); _circleCreate = CreateCircleRoomAsync(st, _lang); }
-            else if (InCircle && _circle.IsHost) _circleCreate = _circle.ChangeStoryAsync(st.Id, _lang.Code); // the next story, for both
+            else if (InCircle && _circle.IsHost && !resume) _circleCreate = _circle.ChangeStoryAsync(st.Id, _lang.Code); // the next story, for both
             _audio.Tap();
             _story.Load(st, _lang);
             _audio.Prepare(System.Linq.Enumerable.Select(st.Timeline.Sounds, c => c.Name)); // the story's sounds, made now, not mid-story
@@ -734,15 +737,23 @@ namespace HypaStories
             }
             else
             {
-                if (InCircle) { _circle.AttachStory(_story); _ = _circle.SetStateAsync(RoomStates.Story); }
-                _story.Start(0f);
+                if (InCircle) _circle.AttachStory(_story);
+                // A host coming back to a story already under way is already on the room's line (AttachStory). Starting at 0
+                // would pull the friend back to the beginning.
+                var carriedOn = InCircle && _circle.IsHost && _story.LineIndex > 0;
+                if (InCircle && !carriedOn) _ = _circle.SetStateAsync(RoomStates.Story);
+                if (!carriedOn) _story.Start(0f);
             }
             _busy = false;
             _screen = Screen.Play;
             if (InCircle) ShowCircleHint();
         }
 
-        void ExitPlay()
+        void ExitPlay() => ExitPlay(tellRoom: true);
+
+        /// <param name="tellRoom">False when a returning host is leaving a local story to load the one the room is already telling.
+        /// Telling the room would send it back to the lobby.</param>
+        void ExitPlay(bool tellRoom)
         {
             _resumeAfterGame = false;
             _resumeLine = -1;
@@ -756,10 +767,10 @@ namespace HypaStories
             {
                 // Back keeps you in the circle: the host returns to the list (the friend's story stops and waits for the next
                 // pick); a guest steps out of the telling and can rejoin it from the list. Leave is on the circle's card.
-                if (_circle.IsHost) _ = ObserveCircle(_circle.ReturnToListAsync(), "going back to the list");
+                if (tellRoom && _circle.IsHost) _ = ObserveCircle(_circle.ReturnToListAsync(), "going back to the list");
                 else _circle.DetachStory();
-                if (_race != null && Playing) _race.Leave();
-                ShowRoomNote(_circle.IsHost ? "Still in the circle. Pick the next story to tell together." : "Still in the circle. Your friend picks the story.", 4f);
+                if (tellRoom && _race != null && Playing) _race.Leave();
+                if (tellRoom) ShowRoomNote(_circle.IsHost ? "Still in the circle. Pick the next story to tell together." : "Still in the circle. Your friend picks the story.", 4f);
             }
             else if (_circle != null) _ = LeaveCircleAsync();
             _audio.SetStorm(0f);
@@ -1072,17 +1083,20 @@ namespace HypaStories
             _followHost = StartCoroutine(FollowHostRoutine(info.storyId, info.language));
         }
 
-        /// <summary>Loads and plays the host's story on a guest's device, from wherever the guest is (home, the list, another story).</summary>
+        /// <summary>
+        /// Loads and plays the room's story, from home, the list, or another story. A guest follows the host. A host who just
+        /// came back loads that same story and carries on from the room's line.
+        /// </summary>
         IEnumerator FollowHostRoutine(string storyId, string language)
         {
             var t0 = Time.time;
             while (Time.time - t0 < 12f)
             {
-                if (!CircleGuest) yield break;
+                if (!InCircle) yield break;
                 if (!_busy)
                 {
                     if (_screen == Screen.Play && _story.StoryId == storyId) break; // already in it
-                    if (_screen == Screen.Play) ExitPlay(); // another story: back to the list first
+                    if (_screen == Screen.Play) ExitPlay(tellRoom: !_circle.IsHost); // another story: back to the list first
                     else if (_screen == Screen.Splash) OpenStories(false);
                     else
                     {
@@ -1092,6 +1106,7 @@ namespace HypaStories
                         if (index < 0) { ShowRoomNote("Your friend picked a story that isn't in this version of the app.", 5f); break; }
                         var lang = StoryLanguages.Find(language);
                         if (lang != null) PickLanguage(lang); // one language per room: the host's
+                        if (_circle.IsHost) _hostResume = true;
                         Play(index);
                         break;
                     }
