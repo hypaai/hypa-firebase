@@ -68,11 +68,13 @@ namespace HypaStories
         RoomClock _clock;
         int _appliedLine = -1;
         long _appliedStart = long.MinValue;
-        bool _wasHost, _wantAsk, _relaying, _lastHeard;
+        bool _wasHost, _hostCatchUp, _wantAsk, _relaying, _lastHeard;
         int _q, _interrupted = -1;
         Task _writes = Task.CompletedTask, _speaking = Task.CompletedTask;
 
-        public string Uid { get; }
+        readonly string _signedInUid;
+        /// <summary>This player's uid in the room: the room's own (<see cref="IRoomSync.Uid"/>) once created or joined, else the signed-in uid.</summary>
+        public string Uid => _room.Uid ?? _signedInUid;
         /// <summary>The player whose question it is, or null.</summary>
         public string Turn { get; private set; }
         public RoomInfo Info { get; private set; }
@@ -112,7 +114,7 @@ namespace HypaStories
             Func<int, CancellationToken, Task> delay = null, Func<int, int> pick = null)
         {
             _room = room ?? throw new ArgumentNullException(nameof(room));
-            Uid = uid;
+            _signedInUid = uid;
             _speech = speech;
             _language = language;
             _delay = delay ?? ((ms, ct) => HypaAsync.Delay(ms, ct));
@@ -163,7 +165,24 @@ namespace HypaStories
             story.UserPaused += OnUserPaused;
             _wasHost = _room.IsHost;
             story.Following = !_wasHost;
-            if (!_wasHost) ApplyClock();
+            _hostCatchUp = _wasHost;
+            if (_wasHost) CatchUpAsHost(); else ApplyClock();
+        }
+
+        /// <summary>
+        /// A host attaching to a room whose story is already under way (they left as host and came back before anyone took the
+        /// room) carries on from the room's line instead of pulling everyone back to the start. Only until this host first
+        /// announces a line: after that the clock is its own.
+        /// </summary>
+        bool CatchUpAsHost()
+        {
+            var c = _clock;
+            if (!_hostCatchUp || _story == null || c == null) return false;
+            _hostCatchUp = false;
+            if (c.lineIndex <= _story.LineIndex) return false;
+            _appliedLine = c.lineIndex; _appliedStart = c.startedAtServerMs;
+            _story.FollowTo(c.lineIndex);
+            return true;
         }
 
         public void DetachStory()
@@ -195,6 +214,8 @@ namespace HypaStories
             if (_room.Code == null) return;
             if (_room.IsHost)
             {
+                if (_hostCatchUp && _clock != null && _clock.lineIndex > line && CatchUpAsHost()) return; // the room is further on
+                _hostCatchUp = false;
                 var clock = new RoomClock { lineIndex = line, startedAtServerMs = _room.ServerTimeMs + LeadMs, paused = false };
                 _clock = clock;
                 _appliedLine = line; _appliedStart = clock.startedAtServerMs;
@@ -225,6 +246,18 @@ namespace HypaStories
         {
             _clock = c;
             if (!_room.IsHost) ApplyClock();
+            else CatchUpAsHost();
+        }
+
+        /// <summary>
+        /// A guest whose story stopped on this device (the app went to the background, the camp was hidden) goes back to where
+        /// the host is now, or stays paused if the host has paused. Nothing for the host, or outside a room.
+        /// </summary>
+        public void CatchUp()
+        {
+            if (_room.Code == null || _room.IsHost || _story == null) return;
+            _appliedLine = -1; _appliedStart = long.MinValue; // apply the clock even if it has not changed since
+            ApplyClock();
         }
 
         /// <summary>A guest catches up with the host's clock, unless a question is on here first.</summary>

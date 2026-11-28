@@ -189,3 +189,58 @@ After a story with a game, the two players in a Story Circle race at it, each on
 - Fix to G09: `RestRoomSync` read `game` updates wrongly when only one player's entry changed.
 - Tests: `GameRaceTests` (count, live scores, winner and ties, leaving, forfeit, rematch, old rounds, scores).
 - Not yet run on a device.
+
+## G09 fix: a Story Circle is made even when the player's token fails
+
+A real signed-in player whose session could not give a working token (expired or revoked, account deleted or disabled, token
+refused by the database, or no answer at all) could not start or join a circle: the web bridge trusted the saved sign-in without
+fetching a token, room writes then waited forever, and a refused write was reported as "code taken"; over REST a failed refresh
+or App Check token stopped the room outright.
+
+- Rooms now check the token before creating or joining, and fall back to a separate anonymous *circle identity* on the device
+  when it can't be used (`docs/contracts.md` section 4). The player's own sign-in, progress and profile are left alone.
+- `IRoomSync.Uid`: the uid in use in the room. `CircleSession` and `GameRace` use it instead of the signed-in uid.
+- Web (`firebase-bridge.js`, `WebRoomSync`): `roomIdentity` with a second Firebase app (`hypa-circle`); time limits on token,
+  create and seat; a refused create reads `host` to tell a taken code from a refused user; a retry takes a fresh code (returned
+  as `code`), and a timed-out write is undone if it lands later.
+- REST (`RestCircleAuth`, `RestRoomSync`, `QuestRestServices`): the same fallback with its own refresh token
+  (`hypa.firebase.circleRefreshTokens`, by account); a create or join refused with 401/403 is retried as the circle identity; a failed App
+  Check token is sent without rather than thrown.
+- `StoryApp`: a failed sign-in no longer stops the circle before the room is tried.
+- Tests: `RestCircleAuthTests` (EditMode). The bridge's fallback was checked in Node against a mocked Firebase SDK (not committed).
+- Not yet run on a device or against the real database.
+
+## G09 fix, part 2: tracing circle identities to the player, and tests for every case
+
+- `RoomIdentity` (`Rooms.cs`), `IRoomSync.Identity`: who a client is in the room, the account it stands for (anonymous,
+  linked, none, unknown) and why it fell back (`RoomFallbackReasons`). Circle identities are now one per account per device.
+- `circleLinks/{circleUid}` in the Realtime Database (rules in `firebase/database.rules.json`), written by both clients when
+  a room falls back, read only on the server (`docs/contracts.md` section 4, "Room identity").
+- REST reads the account type from the ID token's `sign_in_provider` (decoded, never verified or logged), so a linked
+  account whose token later fails is traced as linked.
+- Fix found by the new tests: `WebRoomSync.Identity` returned its own object, so a caller could change the room's uid; both
+  room classes now return a copy.
+- Tests:
+  - EditMode: `RestCircleAuthTests` (38), `RestRoomIdentityTests` (22, against an in-memory database over HTTP),
+    `WebRoomIdentityTests` (23) and `RoomIdentityContractTests` (9), `CircleIdentityTests` (6: story, turns, handover and race
+    on a circle identity). All 737 EditMode tests pass.
+  - `tools/bridge-tests/` (new, Node 20+, no install): 36 tests of `firebase-bridge.js` against a scripted Firebase SDK.
+    `npm --prefix tools/bridge-tests test`.
+  - `firebase/tests/rules.test.mjs`: 6 tests for `circleLinks` (32 in all), run on the emulators.
+- Not yet run on a device or against the real database; the new rules are not deployed.
+
+## G09 fix, part 3: rejoining a circle you left, and the host leads
+
+- Rejoin (optional): leaving a circle someone is still in offers "Rejoin circle ABCDE / No thanks" on the story list and at
+  home until the room's two hours are up (`CircleRejoin`, `StoryApp`). A rejoin into a room nobody is in any more is left at
+  once ("Nobody is left in that circle.").
+- Fix: `WebRoomSync` kept the old room's players after leaving, so rejoining a room whose players looked the same raised no
+  `PlayersChanged` and the friend never appeared. It now forgets the room on leave and on close.
+- Leaving as host and coming back: the web bridge and `RestRoomSync` wait up to 5 s for the friend to take the room so you
+  come back as a guest; if nobody does, `CircleSession` has the returning host carry on from the room's line.
+- Host leads: a guest's pause/play and skip buttons are disabled (`KitButton.Interactable`, `PlayerView.SetTransport`), the
+  keyboard shortcuts are ignored for guests, and a guest coming back from the background catches up with the host
+  (`CircleSession.CatchUp`).
+- Tests: `CircleRejoinTests` and `GuestFollowsTheHostTests` (HypaStories), rejoin tests in `WebRoomIdentityTests` and
+  `RestRoomIdentityTests`, and 8 more in `tools/bridge-tests` (44 in all).
+

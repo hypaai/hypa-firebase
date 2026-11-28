@@ -57,7 +57,15 @@ namespace HypaFirebase.Rest
         }
 
         public string Code { get; private set; }
-        public bool IsHost => Code != null && _info.host != null && _info.host == _auth.Uid;
+        /// <summary>
+        /// The uid this client has in the room, picked when it creates or joins one: the signed-in user's, or the circle identity
+        /// when the auth is a <see cref="RestCircleAuth"/> and that user's token can't be used.
+        /// </summary>
+        public string Uid => _identity?.Uid;
+        /// <summary>Who this client is in the room and which account that stands for (see <see cref="RestCircleAuth"/>). A copy.</summary>
+        public RoomIdentity Identity => _identity?.Copy();
+        RoomIdentity _identity;
+        public bool IsHost => Code != null && _info.host != null && _info.host == Uid;
         public long ServerTimeMs => _clockEstimate.ServerNow(_localNow());
 
         public event Action<RoomInfo> RoomChanged;
@@ -76,7 +84,21 @@ namespace HypaFirebase.Rest
         public async Task<string> CreateAsync(string storyId, string language, RoomPlayer me)
         {
             if (Code != null) throw new InvalidOperationException("Already in room " + Code + ".");
-            var uid = _auth.Uid ?? await _auth.SignInAnonymouslyAsync();
+            await PickIdentityAsync(me);
+            try { return await CreateAsUidAsync(storyId, language, me); }
+            catch (HypaFirebaseException e) when (Refused(e) && _auth is RestCircleAuth circle && !circle.UsingCircleIdentity)
+            {
+                // every code refused: not five taken codes in a row, but a database that does not accept this user's token
+                Debug.LogWarning("Hypa rooms: the database refused the signed-in user (" + e.StatusCode + ").");
+                await circle.UseCircleIdentityAsync(RoomFallbackReasons.Refused);
+                await AdoptIdentityAsync(me);
+                return await CreateAsUidAsync(storyId, language, me);
+            }
+        }
+
+        async Task<string> CreateAsUidAsync(string storyId, string language, RoomPlayer me)
+        {
+            var uid = Uid;
             var room = new JObject { ["host"] = uid, ["storyId"] = storyId ?? "", ["language"] = language ?? "", ["state"] = RoomStates.Lobby, ["createdAt"] = ServerTimestamp() };
             for (var attempt = 0; ; attempt++)
             {
@@ -100,11 +122,78 @@ namespace HypaFirebase.Rest
         {
             if (Code != null) throw new InvalidOperationException("Already in room " + Code + ".");
             var normalized = RoomCode.Normalize(code) ?? throw new RoomException(RoomError.NotFound, "No room " + code + ".");
-            var uid = _auth.Uid ?? await _auth.SignInAnonymouslyAsync();
+            await PickIdentityAsync(me);
+            try { return await JoinAsUidAsync(normalized, me); }
+            catch (HypaFirebaseException e) when (Refused(e) && _auth is RestCircleAuth circle && !circle.UsingCircleIdentity)
+            {
+                Debug.LogWarning("Hypa rooms: the database refused the signed-in user (" + e.StatusCode + ").");
+                await circle.UseCircleIdentityAsync(RoomFallbackReasons.Refused);
+                await AdoptIdentityAsync(me);
+                return await JoinAsUidAsync(normalized, me);
+            }
+        }
+
+        async Task PickIdentityAsync(RoomPlayer me)
+        {
+            var uid = await _auth.SignInAnonymouslyAsync();
+            if (_auth is RestCircleAuth) await AdoptIdentityAsync(me);
+            else _identity = RoomIdentity.Own(uid, RoomAccountTypes.Unknown);
+        }
+
+        /// <summary>Takes the circle auth's identity, and when it is a circle identity records who it stands for.</summary>
+        async Task AdoptIdentityAsync(RoomPlayer me)
+        {
+            _identity = ((RestCircleAuth)_auth).Identity;
+            if (_identity.Fallback) await RecordLinkAsync(_identity, me?.platform);
+        }
+
+        /// <summary>
+        /// <c>circleLinks/{circle uid}</c>: the account this circle identity stands for and why, readable only on the server. A
+        /// failure is logged and never stops the circle.
+        /// </summary>
+        async Task RecordLinkAsync(RoomIdentity id, string platform)
+        {
+            var link = new JObject
+            {
+                ["accountType"] = id.AccountType, ["reason"] = id.Reason ?? RoomFallbackReasons.TokenFailed, ["platform"] = platform ?? Platforms.Editor,
+                ["at"] = ServerTimestamp(),
+            };
+            if (id.Account != null) link["account"] = id.Account;
+            try { await _db.SetAsync(CircleLinks.Path + "/" + id.Uid, link.ToString(Newtonsoft.Json.Formatting.None), None); }
+            catch (Exception e) { Debug.LogWarning("Hypa rooms: the circle link was not recorded (" + e.GetType().Name + ")."); }
+        }
+
+        /// <summary>
+        /// How long a player coming back to a room they left as its host waits for the friend who stayed to take it, so they come
+        /// back as a guest (seating themselves first would make them the host again). Settable for tests.
+        /// </summary>
+        public int RejoinHandoverWaitMs { get; set; } = 5000;
+
+        async Task<string> AwaitHandoverAsync(string basePath, string host, string uid, IReadOnlyDictionary<string, RoomPlayer> players)
+        {
+            if (host != uid || players.ContainsKey(uid) || !players.Any(p => p.Key != uid && p.Value.online)) return host;
+            var until = _localNow() + RejoinHandoverWaitMs;
+            while (host == uid && _localNow() < until)
+            {
+                await Task.Delay((int)Math.Max(1, Math.Min(250, until - _localNow())));
+                host = ReadString(await _db.GetAsync(basePath + "/host", None));
+                if (host == null) throw new RoomException(RoomError.NotFound, "The room has closed.");
+            }
+            if (host == uid) Debug.LogWarning("Hypa rooms: nobody took the room you left; you are its host again.");
+            return host;
+        }
+
+        /// <summary>The database said no to this user (a token it does not accept), as opposed to the network failing.</summary>
+        static bool Refused(HypaFirebaseException e) => e.StatusCode == 401 || e.StatusCode == 403;
+
+        async Task<RoomInfo> JoinAsUidAsync(string normalized, RoomPlayer me)
+        {
+            var uid = Uid;
             var basePath = "rooms/" + normalized;
             var host = ReadString(await _db.GetAsync(basePath + "/host", None));
             if (host == null) throw new RoomException(RoomError.NotFound, "No room " + normalized + ".");
             var players = ParsePlayers(JToken.Parse(await _db.GetAsync(basePath + "/players", None)), long.MaxValue);
+            host = await AwaitHandoverAsync(basePath, host, uid, players);
             int seat;
             if (players.TryGetValue(uid, out var existing)) seat = existing.seat;
             else
@@ -121,7 +210,7 @@ namespace HypaFirebase.Rest
                 var after = ParsePlayers(JToken.Parse(await _db.GetAsync(Room("players"), None)), long.MaxValue);
                 if (after.Any(p => p.Key != uid && p.Value.seat == seat && string.CompareOrdinal(p.Key, uid) < 0))
                     throw new RoomException(RoomError.Full, "Room " + normalized + " is full.");
-                _info.host = host;
+                _info.host = ReadString(await _db.GetAsync(Room("host"), None)) ?? host;
                 _info.storyId = ReadString(await _db.GetAsync(Room("storyId"), None));
                 _info.language = ReadString(await _db.GetAsync(Room("language"), None));
                 _info.state = ReadString(await _db.GetAsync(Room("state"), None));
@@ -141,7 +230,7 @@ namespace HypaFirebase.Rest
         public async Task LeaveAsync()
         {
             if (Code == null) return;
-            var uid = _auth.Uid;
+            var uid = Uid;
             var wasHost = IsHost;
             var nobodyElse = RoomHandover.NextHost(_players, uid) == null;
             var path = Room();
@@ -173,7 +262,7 @@ namespace HypaFirebase.Rest
                 ["name"] = Trim(_me.name, 24), ["platform"] = _me.platform, ["seat"] = _seat, ["online"] = true, ["handUp"] = _me.handUp,
                 ["lastSeen"] = ServerTimestamp(),
             };
-            return _db.SetAsync(Room("players/" + _auth.Uid), json.ToString(Newtonsoft.Json.Formatting.None), None);
+            return _db.SetAsync(Room("players/" + Uid), json.ToString(Newtonsoft.Json.Formatting.None), None);
         }
 
         // ---------- host-only and own writes ----------
@@ -214,7 +303,7 @@ namespace HypaFirebase.Rest
             if (pose.l.Length > 0) json["l"] = new JArray(pose.l);
             if (pose.r.Length > 0) json["r"] = new JArray(pose.r);
             _poseInFlight = true;
-            _ = SendPoseAsync(Room("poses/" + _auth.Uid), json.ToString(Newtonsoft.Json.Formatting.None));
+            _ = SendPoseAsync(Room("poses/" + Uid), json.ToString(Newtonsoft.Json.Formatting.None));
         }
 
         async Task SendPoseAsync(string path, string json)
@@ -230,7 +319,7 @@ namespace HypaFirebase.Rest
             if (sentence == null || string.IsNullOrEmpty(sentence.text) || sentence.text.Length > RoomAnswer.MaxTextLength)
                 throw new ArgumentException("An answer sentence is 1 to " + RoomAnswer.MaxTextLength + " characters.");
             if (!_me.handUp) throw new RoomException(RoomError.NotYourTurn, "Raise your hand before answering.");
-            var json = new JObject { ["uid"] = _auth.Uid, ["q"] = Math.Max(0, sentence.q), ["i"] = Math.Max(0, sentence.i), ["text"] = sentence.text, ["last"] = sentence.last }
+            var json = new JObject { ["uid"] = Uid, ["q"] = Math.Max(0, sentence.q), ["i"] = Math.Max(0, sentence.i), ["text"] = sentence.text, ["last"] = sentence.last }
                 .ToString(Newtonsoft.Json.Formatting.None);
             for (var attempt = 0; ; attempt++)
             {
@@ -244,7 +333,7 @@ namespace HypaFirebase.Rest
         {
             RequireRoom();
             var json = new JObject { ["startedAt"] = result.startedAt, ["finishedMs"] = Math.Max(0, result.finishedMs), ["score"] = result.score };
-            return _db.SetAsync(Room("game/" + _auth.Uid), json.ToString(Newtonsoft.Json.Formatting.None), None);
+            return _db.SetAsync(Room("game/" + Uid), json.ToString(Newtonsoft.Json.Formatting.None), None);
         }
 
         void RequireRoom() { if (Code == null) throw new RoomException(RoomError.NotInRoom, "Not in a room."); }
@@ -306,7 +395,7 @@ namespace HypaFirebase.Rest
 
         async Task HeartbeatAsync()
         {
-            var uid = _auth.Uid;
+            var uid = Uid;
             var path = Room("players/" + uid + "/lastSeen");
             var t0 = _localNow();
             var stored = await _db.SetAsync(path, ServerTimestamp().ToString(Newtonsoft.Json.Formatting.None), None).ConfigureAwait(false);
@@ -364,7 +453,7 @@ namespace HypaFirebase.Rest
                     if (!(tree.Root is JObject poses)) return;
                     foreach (var pair in poses)
                     {
-                        if (pair.Key == _auth.Uid || !(pair.Value is JObject p)) continue;
+                        if (pair.Key == Uid || !(pair.Value is JObject p)) continue;
                         var t = (long?)p["t"] ?? 0;
                         if (_poseSeen.TryGetValue(pair.Key, out var seen) && t <= seen) continue;
                         _poseSeen[pair.Key] = t;
@@ -387,7 +476,7 @@ namespace HypaFirebase.Rest
                         if (n <= _answerSeen) continue;
                         _answerSeen = n;
                         _nextAnswer = Math.Max(_nextAnswer, n + 1);
-                        if (!(answers[n.ToString()] is JObject a) || (string)a["uid"] == _auth.Uid) continue;
+                        if (!(answers[n.ToString()] is JObject a) || (string)a["uid"] == Uid) continue;
                         AnswerReceived?.Invoke(new RoomAnswer { uid = (string)a["uid"], q = (int?)a["q"] ?? 0, i = (int?)a["i"] ?? 0, text = (string)a["text"], last = (bool?)a["last"] ?? false });
                     }
                     break;
@@ -418,8 +507,8 @@ namespace HypaFirebase.Rest
                 _lastPlayersKey = key;
                 PlayersChanged?.Invoke(players);
             }
-            if (!_takingOver && RoomHandover.HostGone(players, _info.host) && RoomHandover.NextHost(players, _info.host) == _auth.Uid
-                && players.TryGetValue(_auth.Uid, out var mine) && mine.online)
+            if (!_takingOver && RoomHandover.HostGone(players, _info.host) && RoomHandover.NextHost(players, _info.host) == Uid
+                && players.TryGetValue(Uid, out var mine) && mine.online)
                 _ = TakeOverAsync();
         }
 
@@ -428,7 +517,7 @@ namespace HypaFirebase.Rest
             _takingOver = true;
             try
             {
-                await _db.SetAsync(Room("host"), new JValue(_auth.Uid).ToString(Newtonsoft.Json.Formatting.None), None);
+                await _db.SetAsync(Room("host"), new JValue(Uid).ToString(Newtonsoft.Json.Formatting.None), None);
                 // the host stream brings the change to everyone, this device included
             }
             catch (HypaFirebaseException) { /* someone else was first, or the host came back */ }

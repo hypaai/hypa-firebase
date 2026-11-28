@@ -72,7 +72,9 @@ namespace HypaStories
         public const long ForfeitMs = 99_999_999;
 
         readonly IRoomSync _room;
-        readonly string _uid;
+        readonly string _signedInUid;
+        /// <summary>This player's uid in the room (it can differ from the signed-in uid: see <see cref="IRoomSync.Uid"/>).</summary>
+        string _uid => _room.Uid ?? _signedInUid;
         readonly Func<long> _localMs;
         readonly Dictionary<string, GameResult> _entries = new Dictionary<string, GameResult>();
         IReadOnlyDictionary<string, RoomPlayer> _players = new Dictionary<string, RoomPlayer>();
@@ -98,7 +100,7 @@ namespace HypaStories
         public GameRace(IRoomSync room, string uid, IReadOnlyDictionary<string, RoomPlayer> players = null, Func<long> localMs = null)
         {
             _room = room;
-            _uid = uid;
+            _signedInUid = uid;
             if (players != null) _players = players;
             _localMs = localMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             _room.GameResultReceived += OnEntry;

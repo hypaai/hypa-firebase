@@ -126,13 +126,17 @@ namespace HypaCore.Hybrid
         readonly string _uid;
         long _lastPose = long.MinValue;
 
-        public FakeRoomSync(FakeRoomServer server = null, string uid = "fake-uid")
+        public FakeRoomSync(FakeRoomServer server = null, string uid = "fake-uid", RoomIdentity identity = null)
         {
             _server = server ?? FakeRoomServer.Shared;
-            _uid = uid;
+            _uid = identity?.Uid ?? uid;
+            _identity = identity ?? RoomIdentity.Own(_uid, RoomAccountTypes.Anonymous);
         }
 
+        readonly RoomIdentity _identity;
         public string Code { get; private set; }
+        public string Uid => _uid;
+        public RoomIdentity Identity => _identity.Copy();
         public bool IsHost => Code != null && _server.Rooms.TryGetValue(Code, out var room) && room.Info.host == _uid;
         public long ServerTimeMs => _server.Now();
 

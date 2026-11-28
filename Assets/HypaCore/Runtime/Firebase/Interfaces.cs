@@ -55,6 +55,17 @@ namespace HypaCore.Hybrid
     {
         /// <summary>The room this client is in, or null.</summary>
         string Code { get; }
+        /// <summary>
+        /// The uid this client has in the room, once it has created or joined one (null before). Normally the signed-in user's; when
+        /// that user's token can't be used (expired, revoked, refused), the implementation falls back to a separate anonymous circle
+        /// identity on this device, so a circle can still be made. Compare players and the host against this, not the auth uid.
+        /// </summary>
+        string Uid { get; }
+        /// <summary>
+        /// Who this client is in the room and which account that stands for (null before a create or join). When it is a circle
+        /// identity, the implementation has also recorded the link in <c>circleLinks/{uid}</c> for the server.
+        /// </summary>
+        RoomIdentity Identity { get; }
         /// <summary>True when this client is the room's host: it created the room, or took it over when the host went.</summary>
         bool IsHost { get; }
         /// <summary>

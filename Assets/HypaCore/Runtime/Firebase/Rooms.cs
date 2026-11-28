@@ -226,6 +226,89 @@ namespace HypaCore.Hybrid
             ? uri.GetLeftPart(UriPartial.Authority) : null;
     }
 
+    /// <summary>What kind of account a room identity stands for (<see cref="RoomIdentity.AccountType"/>).</summary>
+    public static class RoomAccountTypes
+    {
+        /// <summary>An anonymous Firebase user (every player starts as one).</summary>
+        public const string Anonymous = "anonymous";
+        /// <summary>A user linked to Google, Apple or another provider, or signed in with a custom token.</summary>
+        public const string Linked = "linked";
+        /// <summary>The device had no sign-in at all, so the circle identity stands for nobody known.</summary>
+        public const string None = "none";
+        /// <summary>Signed in, but the kind could not be read (no token to read it from).</summary>
+        public const string Unknown = "unknown";
+
+        public static bool Valid(string type) => type == Anonymous || type == Linked || type == None || type == Unknown;
+
+        /// <summary>The type for a token's <c>firebase.sign_in_provider</c> claim: "anonymous", anything else is linked, none is unknown.</summary>
+        public static string FromProvider(string provider)
+            => string.IsNullOrEmpty(provider) ? Unknown : provider == "anonymous" ? Anonymous : Linked;
+    }
+
+    /// <summary>Why a room uses the circle identity instead of the signed-in user (<see cref="RoomIdentity.Reason"/>).</summary>
+    public static class RoomFallbackReasons
+    {
+        /// <summary>Nobody is signed in on the device, and signing in failed.</summary>
+        public const string NoSignIn = "no_sign_in";
+        /// <summary>The user is signed in but their ID token could not be fetched (expired or revoked session, deleted or disabled account).</summary>
+        public const string TokenFailed = "token_failed";
+        /// <summary>Fetching the user's ID token never finished.</summary>
+        public const string TokenTimeout = "token_timeout";
+        /// <summary>The database refused the user's token.</summary>
+        public const string Refused = "refused";
+        /// <summary>A room write as the user never finished (a token the database would not take, so it waited).</summary>
+        public const string WriteTimeout = "write_timeout";
+
+        public static bool Valid(string reason) => reason == NoSignIn || reason == TokenFailed || reason == TokenTimeout || reason == Refused || reason == WriteTimeout;
+    }
+
+    /// <summary>
+    /// Who this client is in a room, and who it stands for, so every room entry can be traced to the player (docs/contracts.md,
+    /// section 4, "Room identity"). When <see cref="Fallback"/> is false, <see cref="Uid"/> is the player's own uid. When it is true,
+    /// <see cref="Uid"/> is the circle identity, and <c>circleLinks/{Uid}</c> records <see cref="Account"/>, <see cref="AccountType"/>
+    /// and <see cref="Reason"/> for the server.
+    /// </summary>
+    [Serializable]
+    public sealed class RoomIdentity
+    {
+        /// <summary>The uid in the room.</summary>
+        public string Uid;
+        /// <summary>The player's own uid, signed in on this device; null when there was no sign-in at all.</summary>
+        public string Account;
+        /// <summary>See <see cref="RoomAccountTypes"/>.</summary>
+        public string AccountType = RoomAccountTypes.Unknown;
+        /// <summary>True when <see cref="Uid"/> is the circle identity, not the player's own.</summary>
+        public bool Fallback;
+        /// <summary>See <see cref="RoomFallbackReasons"/>; null when <see cref="Fallback"/> is false.</summary>
+        public string Reason;
+
+        public static RoomIdentity Own(string uid, string accountType) => new RoomIdentity { Uid = uid, Account = uid, AccountType = accountType ?? RoomAccountTypes.Unknown };
+
+        public static RoomIdentity Circle(string circleUid, string account, string accountType, string reason) => new RoomIdentity
+        {
+            Uid = circleUid, Account = string.IsNullOrEmpty(account) ? null : account,
+            AccountType = string.IsNullOrEmpty(account) ? RoomAccountTypes.None : accountType ?? RoomAccountTypes.Unknown,
+            Fallback = true, Reason = reason,
+        };
+
+        public RoomIdentity Copy() => new RoomIdentity { Uid = Uid, Account = Account, AccountType = AccountType, Fallback = Fallback, Reason = Reason };
+
+        /// <summary>For logs: the uids and the reason, never a token.</summary>
+        public override string ToString() => Fallback
+            ? $"circle identity {Uid} for {(Account ?? "no account")} ({AccountType}, {Reason})"
+            : $"{Uid} ({AccountType})";
+    }
+
+    /// <summary>
+    /// <c>circleLinks/{circleUid}</c>: written by a circle identity about itself each time a room falls back to it, and read only
+    /// on the server (Functions, the console), to trace a room's player to their account.
+    /// </summary>
+    public static class CircleLinks
+    {
+        public const string Path = "circleLinks";
+        public const int MaxAccountLength = 128;
+    }
+
     public enum RoomError { NotFound, Full, Expired, NotHost, NotInRoom, NotYourTurn }
 
     public sealed class RoomException : Exception
