@@ -99,6 +99,7 @@ function init(config, ctx) {
     accountUid = next;
     sendEvent("uid", next);
     watchProgress(user);
+    if (user) ready.then(() => flushStories()).catch(() => {});
     // A save made before the first sign-in belongs to that first account. A later switch must not copy it onto Google.
     if (!pendingSave) return;
     if (user && (previous == null || previous === next)) { const p = pendingSave; pendingSave = null; writeProgress(user, p); }
@@ -833,7 +834,7 @@ async function getStory({ storyId }) {
   const snap = await readDoc(doc(db, "users", uid, "stories", storyId));
   // A result still waiting to be sent (offline, or sending now) counts too, so a read never goes back on it.
   loadPending();
-  return mergeStory(snap && snap.exists() ? snap.data() : null, pendingStories.get(uid + "\n" + storyId) || null);
+  return mergeStory(snap && snap.exists() ? snap.data() : null, pendingStory(uid, storyId));
 }
 
 // Same rules as StoryResult.Merge: a later write must not wipe a higher score or a finished story.
@@ -852,11 +853,11 @@ function mergeStory(a, b) {
   return merged;
 }
 
-// storyId results waiting to be merged on the server. The key is uid + story id. Kept in localStorage so a reload
-// before the connection returns does not drop a finished story or a best score.
-const PENDING_KEY = "hypa.stories.pending";
-const pendingStories = new Map();
-let pendingLoaded = false;
+// Each pending save has an immutable, unique storage entry. Tabs may send the same entry (the server merge is
+// idempotent), but acknowledge only that entry: they never replace or clear another tab's queue.
+const PENDING_KEY = "hypa.stories.pending"; // the old whole-queue format, migrated below
+const PENDING_PREFIX = PENDING_KEY + ".";
+const pendingStories = new Map(); // storage key -> { uid, result }
 
 function storyStore() {
   try {
@@ -867,57 +868,78 @@ function storyStore() {
 }
 
 function loadPending() {
-  if (pendingLoaded) return;
-  pendingLoaded = true;
   const store = storyStore();
   if (!store) return;
-  let saved = null;
-  try { saved = JSON.parse(store.getItem(PENDING_KEY) || "null"); } catch { return; }
-  if (!saved || typeof saved !== "object") return;
-  for (const [key, result] of Object.entries(saved)) {
-    if (result && result.storyId) pendingStories.set(key, mergeStory(pendingStories.get(key) || null, result));
-  }
+  // Preserve saves from the previous format. Deterministic migration keys let two tabs migrate the same queue safely.
+  try {
+    const legacy = JSON.parse(store.getItem(PENDING_KEY) || "null");
+    if (legacy && typeof legacy === "object") {
+      for (const [key, result] of Object.entries(legacy)) {
+        const split = key.indexOf("\n");
+        if (split <= 0 || !result || !result.storyId) continue;
+        const id = PENDING_PREFIX + "legacy." + encodeURIComponent(key);
+        if (!store.getItem(id)) store.setItem(id, JSON.stringify({ uid: key.slice(0, split), result }));
+      }
+      store.removeItem(PENDING_KEY); // only after all entries have been persisted
+    }
+  } catch { /* leave an unreadable or unwritable legacy queue intact */ }
+  // Read again on each flush/read, since another tab may have queued a result since this page opened.
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const id = store.key(i);
+      if (!id || !id.startsWith(PENDING_PREFIX)) continue;
+      try {
+        const entry = JSON.parse(store.getItem(id));
+        if (entry && typeof entry.uid === "string" && entry.uid && entry.result && entry.result.storyId) pendingStories.set(id, entry);
+      } catch { /* one malformed entry must not hide the other saves */ }
+    }
+  } catch { /* storage can become unavailable after opening the page */ }
 }
 
-function savePending() {
-  const store = storyStore();
-  if (!store) return;
-  try {
-    if (pendingStories.size === 0) store.removeItem(PENDING_KEY);
-    else {
-      const saved = {};
-      for (const [key, result] of pendingStories) saved[key] = result;
-      store.setItem(PENDING_KEY, JSON.stringify(saved));
-    }
-  } catch { /* storage full: the in-memory queue still retries this visit */ }
+function pendingStory(uid, storyId) {
+  let result = null;
+  for (const entry of pendingStories.values()) {
+    if (entry.uid === uid && entry.result.storyId === storyId) result = mergeStory(result, entry.result);
+  }
+  return result;
 }
 
 function queueStory(uid, result) {
   loadPending();
-  const key = uid + "\n" + result.storyId;
-  pendingStories.set(key, mergeStory(pendingStories.get(key) || null, result));
-  savePending();
+  const nonce = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+  const id = PENDING_PREFIX + nonce;
+  const entry = { uid, result: { ...result } };
+  pendingStories.set(id, entry);
+  try { storyStore()?.setItem(id, JSON.stringify(entry)); }
+  catch { /* storage full: the in-memory queue still retries this visit */ }
   if (flushing) flushAgain = true;
+}
+
+function acknowledgeStory(id) {
+  pendingStories.delete(id);
+  try { storyStore()?.removeItem(id); }
+  catch { /* a later visit can resend this immutable entry safely */ }
 }
 
 let flushing = null;
 let flushAgain = false;
 
 async function sendPending() {
-  for (const key of [...pendingStories.keys()]) {
-    const writing = pendingStories.get(key);
-    const split = key.indexOf("\n");
-    const story = doc(db, "users", key.slice(0, split), "stories", key.slice(split + 1));
+  await ready;
+  const uid = auth.currentUser?.uid;
+  if (!uid) return true;
+  for (const [id, entry] of [...pendingStories]) {
+    if (entry.uid !== uid) continue; // keep another account's saves until that account signs in again
+    const story = doc(db, "users", uid, "stories", entry.result.storyId);
     try {
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(story);
-        tx.set(story, mergeStory(snap.exists() ? snap.data() : null, pendingStories.get(key) || writing));
+        tx.set(story, mergeStory(snap.exists() ? snap.data() : null, entry.result));
       });
-      if (pendingStories.get(key) === writing) { pendingStories.delete(key); savePending(); }
+      acknowledgeStory(id);
     } catch (e) {
-      if (e.code === "unavailable") return false; // still offline: keep the queue and merge when the connection returns
-      console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
-      if (pendingStories.get(key) === writing) { pendingStories.delete(key); savePending(); }
+      if (e.code !== "unavailable") console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
+      return false; // retain the entry on failure, including an account switch during the send
     }
   }
   return true;
