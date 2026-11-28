@@ -107,7 +107,9 @@ function init(config, ctx) {
   if (typeof self.addEventListener === "function") self.addEventListener("online", () => flushStories());
   // Resolves once the cached user (if any) is restored, so a returning player keeps their anonymous uid.
   ready = auth.authStateReady();
-  return ready.then(() => flushStories()); // a score saved offline in an earlier visit merges now that the page is open
+  // A score saved offline in an earlier visit merges now that the page is open. Not awaited: offline, a transaction can
+  // take a long time to give up, and sign-in (so the whole game's Firebase start) must not wait for it.
+  return ready.then(() => { flushStories().catch(() => {}); return null; });
 }
 
 /** This machine or the local network (HypaConfig.IsLocalHost): the only pages that may use an App Check debug token. */
@@ -827,8 +829,11 @@ async function readDoc(ref) {
 }
 
 async function getStory({ storyId }) {
-  const snap = await readDoc(doc(db, "users", (await user()).uid, "stories", storyId));
-  return snap && snap.exists() ? snap.data() : null;
+  const uid = (await user()).uid;
+  const snap = await readDoc(doc(db, "users", uid, "stories", storyId));
+  // A result still waiting to be sent (offline, or sending now) counts too, so a read never goes back on it.
+  loadPending();
+  return mergeStory(snap && snap.exists() ? snap.data() : null, pendingStories.get(uid + "\n" + storyId) || null);
 }
 
 // Same rules as StoryResult.Merge: a later write must not wipe a higher score or a finished story.

@@ -597,7 +597,20 @@ describe("story results", () => {
     assert.equal(saved.bestGameScore, 100);
     assert.equal(saved.finished, true);
     assert.equal(saved.lastLineId, "end");
+    for (let i = 0; i < 20 && localStorage.getItem("hypa.stories.pending") !== null; i++) await new Promise((r) => setTimeout(r, 0));
     assert.equal(localStorage.getItem("hypa.stories.pending"), null);
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 100, "the queued result reached the server");
+  });
+
+  it("start-up does not wait for a queued result to send", async () => {
+    localStorage.setItem("hypa.stories.pending", JSON.stringify({ "player\ns": { storyId: "s", finished: true, bestGameScore: 50, gamePlays: 1, updatedAt: 4 } }));
+    let release;
+    fake.txHold = new Promise((r) => { release = r; }); // the send hangs, as an offline transaction can
+    const c = await bridge(); // init resolved while the send is still waiting
+    const saved = await c("getStory", { storyId: "s" });
+    assert.equal(saved.bestGameScore, 50, "a read includes the queued result");
+    assert.equal(fake.docs["users/player/stories/s"], undefined, "the send was still waiting");
+    release();
   });
 
   it("a save that arrives while another is sending is sent too", async () => {
