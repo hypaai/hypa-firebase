@@ -142,18 +142,21 @@ namespace HypaCore.Tests
 
         [Test] public void Emulators_OnLocalhostUnlessTheUrlAsksForLive()
         {
-            Assert.IsTrue(WebServices.UsesEmulators("http://localhost:5000/"));
-            Assert.IsTrue(WebServices.UsesEmulators("http://127.0.0.1:5000/index.html?debug=1"));
+            // every page uses the live project (one database for web, phones and headsets) unless a local page asks for the emulators
+            Assert.IsFalse(WebServices.UsesEmulators("http://localhost:5000/"), "localhost is live by default");
+            Assert.IsFalse(WebServices.UsesEmulators("http://127.0.0.1:5000/index.html?debug=1"));
             Assert.IsFalse(WebServices.UsesEmulators("http://localhost:5000/?firebase=live"));
+            Assert.IsTrue(WebServices.UsesEmulators("http://localhost:5000/?firebase=emulators"));
+            Assert.IsTrue(WebServices.UsesEmulators("http://127.0.0.1:5002/circle/BCDFG?firebase=emulators"));
             Assert.IsFalse(WebServices.UsesEmulators("https://hypa-firebase.web.app/"));
+            Assert.IsFalse(WebServices.UsesEmulators("https://hypa-firebase.web.app/?firebase=emulators"), "never from a public page");
             Assert.IsFalse(WebServices.UsesEmulators(""), "the editor has no page URL");
-            Assert.IsTrue(WebServices.UsesEmulators("http://192.168.1.20:5002/"), "a phone on the same Wi-Fi");
-            Assert.IsTrue(WebServices.UsesEmulators("http://172.20.10.6:5002/circle/BCDFG"));
-            Assert.IsTrue(WebServices.UsesEmulators("http://10.0.0.5:5002/"));
-            Assert.IsTrue(WebServices.UsesEmulators("http://macbook.local:5002/"));
-            Assert.IsFalse(WebServices.UsesEmulators("http://192.168.1.20:5002/?firebase=live"));
-            Assert.IsFalse(WebServices.UsesEmulators("http://172.32.0.1:5002/"), "not a private address");
-            Assert.IsFalse(WebServices.UsesEmulators("http://8.8.8.8/"));
+            Assert.IsFalse(WebServices.UsesEmulators("http://192.168.1.20:5002/"), "a phone on the same Wi-Fi: live too");
+            Assert.IsTrue(WebServices.UsesEmulators("http://192.168.1.20:5002/?firebase=emulators"));
+            Assert.IsTrue(WebServices.UsesEmulators("http://10.0.0.5:5002/?firebase=emulators"));
+            Assert.IsTrue(WebServices.UsesEmulators("http://macbook.local:5002/?firebase=emulators"));
+            Assert.IsFalse(WebServices.UsesEmulators("http://172.32.0.1:5002/?firebase=emulators"), "not a private address");
+            Assert.IsFalse(WebServices.UsesEmulators("http://8.8.8.8/?firebase=emulators"));
 
             var config = WebServices.EmulatorConfig();
             Assert.AreEqual(WebServices.EmulatorProject, (string)config["firebase"]["projectId"]);

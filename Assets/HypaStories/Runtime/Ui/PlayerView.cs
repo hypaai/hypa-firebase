@@ -30,6 +30,9 @@ namespace HypaStories
         readonly Transform _lines, _qa;
         readonly KitPanel _fill, _level;
         readonly KitButton _pause, _ask, _sound, _tryOffer;
+        readonly KitButton _skipBack, _skipForward;
+        readonly TextMeshPro _tip;
+        bool _othersQuestion;
         readonly KitIcon _hintIcon;
         readonly List<KitButton> _suggestions = new List<KitButton>();
         readonly Action<string> _pick;
@@ -101,9 +104,11 @@ namespace HypaStories
 
             // transport, Ask, and the raise-a-hand hint
             var cy = -H / 2f + 0.052f;
-            Kit.Button(Root, new Vector3(-0.075f, cy, 0f), new Vector2(0.056f, 0.056f), null, "skip-back", KitStyle.Ghost, prev);
+            _skipBack = Kit.Button(Root, new Vector3(-0.075f, cy, 0f), new Vector2(0.056f, 0.056f), null, "skip-back", KitStyle.Ghost, prev);
             _pause = Kit.Button(Root, new Vector3(0f, cy, 0f), new Vector2(0.07f, 0.07f), null, "pause", KitStyle.Primary, pause);
-            Kit.Button(Root, new Vector3(0.075f, cy, 0f), new Vector2(0.056f, 0.056f), null, "skip-forward", KitStyle.Ghost, next);
+            _skipForward = Kit.Button(Root, new Vector3(0.075f, cy, 0f), new Vector2(0.056f, 0.056f), null, "skip-forward", KitStyle.Ghost, next);
+            // why a disabled control does nothing (a guest in a Story Circle), just above the progress bar
+            _tip = Kit.Text(Root, "", 0.0145f, new Vector3(0f, -H / 2f + 0.127f, 0f), new Vector2(0.44f, 0.022f), KitTheme.Ember, TextAlignmentOptions.Center, KitFont.UiBold);
             // made with the longest word it shows ("Speak", while translating) so the label never runs into the icon
             _ask = Kit.Button(Root, new Vector3(W / 2f - 0.1f, cy, 0f), new Vector2(0.14f, 0.056f), "Speak", "mic", KitStyle.Primary, () => _askTap(), null, 0.02f);
             _ask.SetLabel("Ask");
@@ -205,6 +210,57 @@ namespace HypaStories
         }
 
         static string Fmt(float s) => $"{Mathf.FloorToInt(s / 60f)}:{Mathf.FloorToInt(s % 60f):00}";
+
+        /// <summary>
+        /// Play/pause and skipping, on or off. Off for a guest in a Story Circle: the host leads, and the guest hears the story
+        /// where the host is.
+        /// </summary>
+        public void SetTransport(bool enabled)
+        {
+            _pause.Interactable = enabled;
+            _skipBack.Interactable = enabled;
+            _skipForward.Interactable = enabled;
+        }
+
+        public bool TransportEnabled => _pause.Interactable;
+
+        /// <summary>What a tap on a disabled play/pause or skip does (shows why, with <see cref="ShowTip"/>).</summary>
+        public void SetTransportBlocked(Action blocked)
+        {
+            _pause.OnBlocked = blocked;
+            _skipBack.OnBlocked = blocked;
+            _skipForward.OnBlocked = blocked;
+        }
+
+        /// <summary>A short line above the controls (empty hides it).</summary>
+        public void ShowTip(string text) => _tip.text = text ?? "";
+        public string Tip => _tip.text;
+
+        /// <summary>
+        /// Another player's question in a Story Circle: the Q&amp;A shows on this device too, with who asked. The question itself
+        /// stays on the asker's device (the room never carries it); the answer appears here as it is spoken.
+        /// </summary>
+        public void ShowOthersQuestion(string name, bool answering)
+        {
+            var who = string.IsNullOrWhiteSpace(name) ? "Your friend" : name;
+            _othersQuestion = true;
+            SetState(answering ? AskState.Answering : AskState.Thinking, answering ? who + " asked a question" : who + " is asking…");
+            _question.text = answering ? "Answering " + who : "Listening to " + who;
+            if (!answering) _answer.text = "";
+            if (!_translateOpen) SetCorner("Ask", "mic"); // nothing of theirs to skip from here
+        }
+
+        /// <summary>The other player's question is over: back to the story.</summary>
+        public void EndOthersQuestion()
+        {
+            if (!_othersQuestion) return;
+            _othersQuestion = false;
+            SetState(AskState.Idle, "");
+            _question.text = "";
+            _answer.text = "";
+        }
+
+        public bool ShowingOthersQuestion => _othersQuestion;
 
         /// <summary>"Pause" / "Resume" / "Replay": the big round button shows pause, play or replay.</summary>
         public void SetPauseLabel(string s)

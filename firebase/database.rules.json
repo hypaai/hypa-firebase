@@ -2,6 +2,18 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "circleLinks": {
+      "$cuid": {
+        ".write": "auth != null && auth.uid === $cuid",
+        ".validate": "newData.hasChildren(['accountType', 'reason', 'platform', 'at'])",
+        "account": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128 && newData.val() !== $cuid" },
+        "accountType": { ".validate": "newData.isString() && newData.val().matches(/^(anonymous|linked|none|unknown)$/) && ((newData.val() === 'none') === !newData.parent().child('account').exists())" },
+        "reason": { ".validate": "newData.isString() && newData.val().matches(/^(no_sign_in|token_failed|token_timeout|refused|write_timeout)$/)" },
+        "platform": { ".validate": "newData.isString() && newData.val().matches(/^(quest|android|ios|web|editor)$/)" },
+        "at": { ".validate": "newData.isNumber() && newData.val() === now" },
+        "$other": { ".validate": false }
+      }
+    },
     "rooms": {
       ".indexOn": ["createdAt"],
       "$code": {

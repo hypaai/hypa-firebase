@@ -85,6 +85,33 @@ namespace HypaStories
         KitGroup _roomNote;
         TMPro.TextMeshPro _roomNoteText;
         int _roomNoteId;
+        KitGroup _codeChip;                 // the circle's code, on screen for as long as you are in the circle
+        TMPro.TextMeshPro _codeChipText;
+        KitButton _copyCode, _copyLink;
+        int _copiedId;
+        const string RejoinPrefKey = "hypa.circle.rejoin";
+        // the circle you are in, or left while a friend stayed: kept on the device so a reload or crash offers the way back
+        readonly CircleRejoin _rejoin = new CircleRejoin(SaveRejoin);
+        bool _rejoining;
+        bool _hostResume;
+        Coroutine _followHost;
+        KitGroup _rejoinChip;
+        TMPro.TextMeshPro _rejoinText;
+        bool _rejoinShown;
+        static long LocalNowMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        static void SaveRejoin(string saved)
+        {
+            try
+            {
+                if (saved == null) PlayerPrefs.DeleteKey(RejoinPrefKey); else PlayerPrefs.SetString(RejoinPrefKey, saved);
+                PlayerPrefs.Save();
+            }
+            catch (Exception e) { Debug.LogWarning("Hypa Stories: the circle to rejoin was not kept (" + e.GetType().Name + ")."); }
+        }
+
+        /// <summary>When the room was made, on this device's clock (the room keeps server time).</summary>
+        static long CreatedLocalMs(CircleSession s) => s?.Info != null && s.Info.createdAt > 0 ? s.Info.createdAt + (LocalNowMs - s.ServerTimeMs) : 0;
         readonly System.Collections.Generic.List<AudioSource> _resumeLoops = new System.Collections.Generic.List<AudioSource>();
         readonly CancellationTokenSource _cts = new CancellationTokenSource();
         DodoGame _game;          // the playable scene after Seven Hot Stones
@@ -185,6 +212,7 @@ namespace HypaStories
             _list = new StoryListView(_ui, assets, Play, () => Go(Screen.Splash), ToggleSound, PickLanguage);
             _player = new PlayerView(_ui, () => { if (!CircleGuest) _story.Jump(-1); }, () => { if (!CircleGuest) _story.TogglePause(); }, () => { if (!CircleGuest) _story.Jump(1); },
                 OpenTry, CornerTap, ExitPlay, ToggleSound, q => _ask.SubmitText(q), ToggleRoom);
+            _player.SetTransportBlocked(ShowHostOnlyTip); // a guest's tap on the dimmed controls says why
             // DEBUG=true in .env only: otherwise the panel is never made and no call is recorded
             if (HypaConfig.Current.DebugMode)
             {
@@ -221,6 +249,34 @@ namespace HypaStories
             _roomNote = note.gameObject.AddComponent<KitGroup>();
             _roomNote.Refresh();
             _roomNote.Set(0f);
+
+            var chip = new GameObject("Circle Code").transform;
+            chip.SetParent(_ui, false);
+            Kit.Glass(chip, "Card", Vector3.zero, new Vector2(0.58f, 0.056f));
+            _codeChipText = Kit.Text(chip, "", 0.02f, new Vector3(-0.21f, 0f, 0f), new Vector2(0.14f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 12, false);
+            _copyCode = Kit.Button(chip, new Vector3(-0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy code", null, KitStyle.Primary, () => CopyCircle(false), null, 0.014f);
+            _copyLink = Kit.Button(chip, new Vector3(0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy link", null, KitStyle.Ghost, () => CopyCircle(true), null, 0.014f);
+            // Back keeps you in the circle (the host picks the next story); this is the way out
+            Kit.Button(chip, new Vector3(0.2f, 0f, 0f), new Vector2(0.11f, 0.038f), "Leave", "log-out", KitStyle.Ghost, () => _ = LeaveCircleFromChipAsync(), null, 0.014f);
+            var cf = chip.gameObject.AddComponent<FollowView>();
+            cf.Distance = 1.0f; cf.Height = 0.17f; // above the story panel, clear of the room note below it
+            _codeChip = chip.gameObject.AddComponent<KitGroup>();
+            _codeChip.Refresh();
+            _codeChip.Set(0f);
+
+            var back = new GameObject("Rejoin Circle").transform;
+            back.SetParent(_ui, false);
+            Kit.Glass(back, "Card", Vector3.zero, new Vector2(0.44f, 0.056f));
+            _rejoinText = Kit.Text(back, "", 0.018f, new Vector3(-0.13f, 0f, 0f), new Vector2(0.17f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 11, false);
+            Kit.Button(back, new Vector3(0.025f, 0f, 0f), new Vector2(0.12f, 0.038f), "Rejoin", null, KitStyle.Primary, RejoinCircle, null, 0.014f);
+            Kit.Button(back, new Vector3(0.155f, 0f, 0f), new Vector2(0.12f, 0.038f), "No thanks", null, KitStyle.Ghost, () => _rejoin.Clear(), null, 0.014f);
+            var bf = back.gameObject.AddComponent<FollowView>();
+            bf.Distance = 1.0f; bf.Height = 0.17f; // where the circle's code was
+            _rejoinChip = back.gameObject.AddComponent<KitGroup>();
+            _rejoinChip.Refresh();
+            _rejoinChip.Set(0f);
+            back.gameObject.SetActive(false);
+            _rejoin.Restore(PlayerPrefs.GetString(RejoinPrefKey, ""), LocalNowMs); // a reload or crash while in a circle
 
             _list.Root.gameObject.SetActive(false);
             _player.Root.gameObject.SetActive(false);
@@ -293,7 +349,11 @@ namespace HypaStories
                 if (!src.isPlaying) src.Play(); // hiding the camp stopped it outright: start the loop again
             }
             _resumeLoops.Clear();
-            if (_wasPlaying && _story.Paused) _story.TogglePause();
+            if (_wasPlaying && _story.Paused)
+            {
+                if (CircleGuest) _circle.CatchUp(); // a guest resumes where the host is now, not where they stopped
+                else _story.TogglePause();
+            }
             _wasPlaying = false;
             Places.NumberKeysTaken = NumberKeysTaken;
         }
@@ -389,6 +449,7 @@ namespace HypaStories
         {
             if (_busy || _screen == target || target == Screen.Play) return;
             if (target == Screen.Splash && _room && _elderSession) ExitRoomNow();
+            if (target == Screen.Splash) CancelCirclePick(); // back without picking a story: no circle, and no note left behind
             _busy = true;
             var toList = target == Screen.List;
             if (toList) _audio.Cue(); else _audio.Tap();
@@ -621,10 +682,19 @@ namespace HypaStories
 
         void Play(int i)
         {
+            var resume = _hostResume;
+            _hostResume = false;
             if (_busy || _screen != Screen.List) return;
             _busy = true; _active = i;
             var st = _list.StoryAt(i);
+            if (CircleGuest && _circle.Info != null && st.Id != _circle.Info.storyId)
+            {
+                _busy = false;
+                ShowRoomNote("Your friend picks the story in a Story Circle.", 3f);
+                return;
+            }
             if (_circlePick) { _circlePick = false; HideRoomNote(); _circleCreate = CreateCircleRoomAsync(st, _lang); }
+            else if (InCircle && _circle.IsHost && !resume) _circleCreate = _circle.ChangeStoryAsync(st.Id, _lang.Code); // the next story, for both
             _audio.Tap();
             _story.Load(st, _lang);
             _audio.Prepare(System.Linq.Enumerable.Select(st.Timeline.Sounds, c => c.Name)); // the story's sounds, made now, not mid-story
@@ -668,15 +738,23 @@ namespace HypaStories
             }
             else
             {
-                if (InCircle) { _circle.AttachStory(_story); _ = _circle.SetStateAsync(RoomStates.Story); }
-                _story.Start(0f);
+                if (InCircle) _circle.AttachStory(_story);
+                // A host coming back to a story already under way is already on the room's line (AttachStory). Starting at 0
+                // would pull the friend back to the beginning.
+                var carriedOn = InCircle && _circle.IsHost && _story.LineIndex > 0;
+                if (InCircle && !carriedOn) _ = _circle.SetStateAsync(RoomStates.Story);
+                if (!carriedOn) _story.Start(0f);
             }
             _busy = false;
             _screen = Screen.Play;
             if (InCircle) ShowCircleHint();
         }
 
-        void ExitPlay()
+        void ExitPlay() => ExitPlay(tellRoom: true);
+
+        /// <param name="tellRoom">False when a returning host is leaving a local story to load the one the room is already telling.
+        /// Telling the room would send it back to the lobby.</param>
+        void ExitPlay(bool tellRoom)
         {
             _resumeAfterGame = false;
             _resumeLine = -1;
@@ -686,7 +764,16 @@ namespace HypaStories
             if (_tryOpen) HideTryNow();
             _ask.Cancel();
             _story.Stop();
-            if (_circle != null) _ = LeaveCircleAsync();
+            if (InCircle)
+            {
+                // Back keeps you in the circle: the host returns to the list (the friend's story stops and waits for the next
+                // pick); a guest steps out of the telling and can rejoin it from the list. Leave is on the circle's card.
+                if (tellRoom && _circle.IsHost) _ = ObserveCircle(_circle.ReturnToListAsync(), "going back to the list");
+                else _circle.DetachStory();
+                if (tellRoom && _race != null && Playing) _race.Leave();
+                if (tellRoom) ShowRoomNote(_circle.IsHost ? "Still in the circle. Pick the next story to tell together." : "Still in the circle. Your friend picks the story.", 4f);
+            }
+            else if (_circle != null) _ = LeaveCircleAsync();
             _audio.SetStorm(0f);
             _audio.Tap();
             Run(0f, 0.6f, u => _player.Fade.Set(1f - u), In);
@@ -804,10 +891,19 @@ namespace HypaStories
             ShowCircle(RoomCode.FromLink(Application.absoluteURL));
         }
 
+        void CancelCirclePick()
+        {
+            if (!_circlePick) return;
+            _circlePick = false;
+            HideRoomNote();
+        }
+
         /// <summary>The lobby. A code (from a share link) is joined straight away.</summary>
         void ShowCircle(string code = null)
         {
             if (_busy || _screen != Screen.Splash || InCircle) return;
+            CancelCirclePick();
+            HideRoomNote(); // a note floats where the lobby card sits
             _audio.Tap();
             // the raised card sits where the floating "Hypa Stories" title is: fade the title (switching it off would also take away the
             // campfire's row, which TrailPanels shows only while the title is active)
@@ -836,7 +932,12 @@ namespace HypaStories
         {
             var services = HybridServices.Current;
             var uid = services.Auth.Uid;
-            if (string.IsNullOrEmpty(uid)) uid = await services.Auth.SignInAnonymouslyAsync();
+            if (string.IsNullOrEmpty(uid))
+            {
+                // A failed sign-in must not stop the circle: the room falls back to its own circle identity (IRoomSync.Uid).
+                try { uid = await services.Auth.SignInAnonymouslyAsync(); }
+                catch (Exception e) { Debug.LogWarning("Hypa Stories: sign-in failed (" + e.GetType().Name + "); the circle uses its own identity."); }
+            }
             var s = new CircleSession(services.Rooms, uid, _voice, () => _story.Language);
             s.BeginAsk += () =>
             {
@@ -844,14 +945,27 @@ namespace HypaStories
                 if (started.IsCompleted && _ask.State == AskState.Idle) s.OnLocalAskEnded(); // the question could not start
             };
             s.CancelAsk += () => _ask.Cancel();
-            s.AnswerShown += text => _player.SetAnswer(text ?? "");
+            s.AnswerShown += text =>
+            {
+                _player.SetAnswer(text ?? "");
+                if (text == null) { _player.EndOthersQuestion(); return; } // the answer is over: back to the story
+                if (_circle != null && _circle.Turn != _circle.Uid && _ask.State == AskState.Idle)
+                    _player.ShowOthersQuestion(AskerName(), answering: true);
+            };
             s.AttendChanged += who =>
             {
+                if (who != null && who != s.Uid)
+                {
+                    _lastAsker = who;
+                    if (_ask.State == AskState.Idle) _player.ShowOthersQuestion(NameOf(s, who), answering: false);
+                }
+                else if (who == s.Uid) _player.EndOthersQuestion(); // our own question takes the panel
                 var other = who != null && who != s.Uid;
                 _camp.Teller.AttendTarget = other && _peer != null ? _peer.Head : null;
                 if (other) OnAsking(true); else if (who == null && _ask.State == AskState.Idle) OnAsking(false);
             };
             s.PlayersChanged += OnCirclePlayers;
+            s.InfoChanged += OnCircleInfo;
             s.PoseReceived += (who, pose) => { if (_peer != null && who == _peerUid) _peer.Track.Push(pose); };
             s.Closed += OnCircleClosed;
             _race = new GameRace(s.Room, uid);
@@ -859,6 +973,22 @@ namespace HypaStories
             _race.StateChanged += OnRaceState;
             _circle = s;
             return s;
+        }
+
+        static string NameOf(CircleSession s, string uid)
+            => s?.Players != null && uid != null && s.Players.TryGetValue(uid, out var p) && p != null && !string.IsNullOrWhiteSpace(p.name) ? p.name : "Your friend";
+
+        /// <summary>The player whose question is being answered (the turn, or the last asker while their answer finishes).</summary>
+        string AskerName() => NameOf(_circle, _circle?.Turn ?? _lastAsker);
+        string _lastAsker;
+        int _tipId;
+
+        /// <summary>A guest tapped play/pause or skip: only the host moves the story in a circle.</summary>
+        void ShowHostOnlyTip()
+        {
+            _player.ShowTip("Only the host can control the story");
+            var id = ++_tipId;
+            At(2f, () => { if (id == _tipId) _player.ShowTip(""); });
         }
 
         static RoomPlayer CircleMe()
@@ -884,11 +1014,14 @@ namespace HypaStories
         {
             try
             {
+                _rejoin.Clear(); // a new circle replaces the offer to go back to the old one
                 var s = await NewCircleAsync();
                 var code = await s.CreateAsync(story.Id, lang.Code, CircleMe());
                 var site = RoomCode.SiteOf(Application.absoluteURL) ?? RoomCode.DefaultSite;
-                Debug.Log($"Hypa Stories: Story Circle {code} ({RoomCode.Link(site, code)})");
+                Debug.Log($"Hypa Stories: Story Circle {code} ({RoomCode.Link(site, code)}) as {s.Room.Identity}");
                 ShowRoomNote($"Story Circle {code}\nFriends join with this code, or at {RoomCode.Link(site, code)}", 15f);
+                _rejoin.Remember(code, CreatedLocalMs(s), LocalNowMs);
+                ShowCircleCode();
             }
             catch (Exception e)
             {
@@ -898,43 +1031,170 @@ namespace HypaStories
             }
         }
 
-        async Task JoinCircleAsync(string code)
+        /// <param name="rejoin">Going back to the circle you left (<see cref="CircleRejoin"/>): the lobby is not open, so news goes
+        /// to the room note, and a circle nobody is in any more is left again at once.</param>
+        async Task JoinCircleAsync(string code, bool rejoin = false)
         {
             if (InCircle) return;
-            _circleView.SetStatus("Joining " + code + "…");
+            if (!rejoin) _rejoin.Clear(); // a rejoin keeps its offer until it succeeds, or the circle turns out to be over
+            _rejoining = rejoin;
+            void Status(string text) { if (rejoin) ShowRoomNote(text, 4f); else _circleView.SetStatus(text); }
+            Status((rejoin ? "Rejoining " : "Joining ") + code + "…");
             CircleSession s = null;
             try
             {
                 s = await NewCircleAsync();
                 var info = await s.JoinAsync(code, CircleMe());
-                _list.SetStories(StoryLibrary.Campfire);
-                var index = -1;
-                for (var i = 0; i < _list.Count; i++) if (_list.StoryAt(i).Id == info.storyId) { index = i; break; }
-                if (index < 0) { _circleView.SetStatus("That story isn't in this version of the app."); await s.LeaveAsync(); EndCircle(); return; }
-                var lang = StoryLanguages.Find(info.language);
-                if (lang != null) PickLanguage(lang); // one language per room: the host's
-                HideCircleLobby();
+                Debug.Log($"Hypa Stories: {(rejoin ? "rejoined" : "joined")} Story Circle {s.Room.Code} as {s.Room.Identity}");
+                if (rejoin && !await AnyoneElseAsync(s))
+                {
+                    await s.LeaveAsync();
+                    EndCircle();
+                    _rejoin.Clear();
+                    Status("Nobody is left in that circle.");
+                    return;
+                }
+                if (info.state != RoomStates.Lobby && CampfireIndex(info.storyId) < 0)
+                {
+                    Status("That story isn't in this version of the app.");
+                    await s.LeaveAsync(); EndCircle(); return;
+                }
+                _rejoin.Remember(s.Room.Code, CreatedLocalMs(s), LocalNowMs);
+                if (_circleView.Shown) HideCircleLobby();
                 OpenStories(false);
-                StartCoroutine(PlayWhenListReady(index));
+                ShowCircleCode();
+                if (rejoin) ShowRoomNote("Back in Story Circle " + s.Room.Code + ".", 3f);
+                if (info.state == RoomStates.Lobby) ShowRoomNote("In Story Circle " + s.Room.Code + ". Your friend is picking a story.", 5f);
+                else FollowHost(info);
             }
             catch (RoomException e)
             {
-                _circleView.SetStatus(e.Error == RoomError.Full ? "That circle is full." : e.Error == RoomError.Expired ? "That circle has ended." : "No circle with that code.");
+                Status(e.Error == RoomError.Full ? "That circle is full." : e.Error == RoomError.Expired || (rejoin && e.Error == RoomError.NotFound) ? "That circle has ended." : "No circle with that code.");
+                if (rejoin) _rejoin.Clear(); // over, or full: nothing to go back to
                 EndCircle();
             }
             catch (Exception e)
             {
                 Debug.LogWarning("Hypa Stories: couldn't join a Story Circle (" + e.GetType().Name + ").");
-                _circleView.SetStatus("Couldn't reach the circle. Check the connection.");
+                Status("Couldn't reach the circle. Check the connection."); // a rejoin keeps its offer: try again later
                 EndCircle();
             }
+            finally { _rejoining = false; }
         }
 
-        IEnumerator PlayWhenListReady(int index)
+        int CampfireIndex(string storyId)
+        {
+            var stories = StoryLibrary.Campfire;
+            for (var i = 0; i < stories.Length; i++) if (stories[i].Id == storyId) return i;
+            return -1;
+        }
+
+        /// <summary>A guest goes wherever the host's room says: back to the list, or into the story the host started.</summary>
+        void OnCircleInfo(RoomInfo info)
+        {
+            if (!InCircle || _circle.IsHost || info == null) return;
+            if (info.state == RoomStates.Lobby && _screen == Screen.Play && !Playing) StartCoroutine(GuestBackToList());
+            else if (info.state == RoomStates.Story) FollowHost(info);
+        }
+
+        IEnumerator GuestBackToList()
         {
             var t0 = Time.time;
-            while ((_busy || _screen != Screen.List) && Time.time - t0 < 6f) yield return null;
-            if (_screen == Screen.List) Play(index);
+            while (_busy && Time.time - t0 < 6f) yield return null;
+            if (!CircleGuest || _screen != Screen.Play || (_circle.Info != null && _circle.Info.state != RoomStates.Lobby)) yield break;
+            ExitPlay();
+            ShowRoomNote("Your friend went back to pick the next story.", 4f);
+        }
+
+        void FollowHost(RoomInfo info)
+        {
+            if (_followHost != null) StopCoroutine(_followHost);
+            _followHost = StartCoroutine(FollowHostRoutine(info.storyId, info.language));
+        }
+
+        /// <summary>
+        /// Loads and plays the room's story, from home, the list, or another story. A guest follows the host. A host who just
+        /// came back loads that same story and carries on from the room's line.
+        /// </summary>
+        IEnumerator FollowHostRoutine(string storyId, string language)
+        {
+            var t0 = Time.time;
+            while (Time.time - t0 < 12f)
+            {
+                if (!InCircle) yield break;
+                if (!_busy)
+                {
+                    if (_screen == Screen.Play && _story.StoryId == storyId) break; // already in it
+                    if (_screen == Screen.Play) ExitPlay(tellRoom: !_circle.IsHost); // another story: back to the list first
+                    else if (_screen == Screen.Splash) OpenStories(false);
+                    else
+                    {
+                        _list.SetStories(StoryLibrary.Campfire);
+                        var index = -1;
+                        for (var i = 0; i < _list.Count; i++) if (_list.StoryAt(i).Id == storyId) { index = i; break; }
+                        if (index < 0) { ShowRoomNote("Your friend picked a story that isn't in this version of the app.", 5f); break; }
+                        var lang = StoryLanguages.Find(language);
+                        if (lang != null) PickLanguage(lang); // one language per room: the host's
+                        if (_circle.IsHost) _hostResume = true;
+                        Play(index);
+                        break;
+                    }
+                }
+                yield return null;
+            }
+            _followHost = null;
+        }
+
+        static Task ObserveCircle(Task t, string what) => t.ContinueWith(x =>
+        {
+            if (x.IsFaulted) Debug.LogWarning("Hypa Stories: " + what + " failed (" + x.Exception?.GetBaseException().GetType().Name + ").");
+        }, TaskContinuationOptions.ExecuteSynchronously);
+
+        async Task LeaveCircleFromChipAsync()
+        {
+            if (!InCircle) return;
+            _audio.Tap();
+            var wasPlaying = _screen == Screen.Play;
+            await LeaveCircleAsync();
+            if (wasPlaying && !_story.Ended) ShowRoomNote("You left the circle. The story carries on here.", 4f);
+        }
+
+        /// <summary>Whether another player shows up in the room within a few seconds of joining (REST reads the players a moment later).</summary>
+        async Task<bool> AnyoneElseAsync(CircleSession s)
+        {
+            for (var waited = 0; waited <= 3000; waited += 100)
+            {
+                if (s.Room.Code == null) return false;
+                if (CircleRejoin.AnyoneElse(s.Players, s.Uid)) return true;
+                await HypaAsync.Delay(100, _cts.Token);
+            }
+            return false;
+        }
+
+        void RejoinCircle()
+        {
+            var code = _rejoin.Available(LocalNowMs);
+            if (code == null || InCircle || _busy || _rejoining || _screen == Screen.Play) return;
+            _audio.Tap();
+            _ = JoinCircleAsync(code, rejoin: true);
+        }
+
+        /// <summary>Shows the offer to rejoin on the story list and at home, never during a story or while in a circle.</summary>
+        void UpdateRejoinOffer()
+        {
+            if (_rejoinChip == null) return;
+            var code = _rejoin.Available(LocalNowMs);
+            var show = code != null && !InCircle && !_busy && !_rejoining && _screen != Screen.Play && !(_circleView != null && _circleView.Shown);
+            if (show == _rejoinShown) return;
+            _rejoinShown = show;
+            _rejoinChip.gameObject.SetActive(show);
+            if (show)
+            {
+                _rejoinText.text = "Circle " + code;
+                _rejoinChip.Refresh();
+                _rejoinChip.Set(1f);
+                _rejoinChip.GetComponent<FollowView>().Snap();
+            }
         }
 
         void OnCirclePlayers(System.Collections.Generic.IReadOnlyDictionary<string, RoomPlayer> players)
@@ -960,6 +1220,7 @@ namespace HypaStories
         void OnCircleClosed()
         {
             if (_circle == null) return;
+            _rejoin.Clear(); // the room is gone
             var wasGuest = !_circle.IsHost;
             EndCircle();
             if (_screen != Screen.Play) return;
@@ -971,6 +1232,13 @@ namespace HypaStories
         async Task LeaveCircleAsync()
         {
             var s = _circle;
+            if (s != null && s.Code != null)
+            {
+                // someone is still there: offer the way back (optional; it lapses with the room)
+                var createdLocal = s.Info != null && s.Info.createdAt > 0 ? s.Info.createdAt + (LocalNowMs - s.ServerTimeMs) : 0;
+                if (_rejoin.Offer(s.Code, s.Players, s.Uid, createdLocal, LocalNowMs))
+                    ShowRoomNote("You left the circle. You can rejoin while your friend is still there.", 4f);
+            }
             EndCircle();
             if (s == null) return;
             try { await s.LeaveAsync(); } catch (Exception e) { Debug.LogWarning("Hypa Stories: leaving the circle failed (" + e.GetType().Name + ")."); }
@@ -980,12 +1248,16 @@ namespace HypaStories
         {
             var s = _circle;
             _circle = null;
+            _player?.EndOthersQuestion();
+            _player?.ShowTip("");
+            _lastAsker = null;
             if (s != null) { s.Closed -= OnCircleClosed; s.Dispose(); }
             if (_race != null) { _race.Dispose(); _race = null; _raceView?.Hide(); }
             if (_peer != null) { Destroy(_peer.gameObject); _peer = null; _peerUid = null; }
             if (_camp != null) _camp.Teller.AttendTarget = null;
             _circlePick = false;
             _player?.SetNote("");
+            _codeChip?.Set(0f);
         }
 
         // ---------- the race after the story (G11) ----------
@@ -1191,6 +1463,8 @@ namespace HypaStories
                 VillageLayout.LeftElder(ViewerOnGround), _room))
                 EndElderVisit();
 
+            UpdateRejoinOffer();
+
             // a story's own game is offered on its panel; in a Story Circle the host gets Play together instead (G11)
             if (_hatGame != null) _turnHat.gameObject.SetActive(!InCircle && GameOfferShown(Playing, _story.Live, _story.StoryId == EshuStory, _busy));
             if (_game != null) _faceDodo.gameObject.SetActive(!InCircle && GameOfferShown(Playing, _story.Live, _story.StoryId == DodoStory, _busy));
@@ -1212,6 +1486,7 @@ namespace HypaStories
                 _player.ShowLine(s.Index, s.T);
                 _player.SetProgress(s.T, _story.Duration);
                 _player.SetPauseLabel(_story.Ended ? "Replay" : _story.Paused ? "Resume" : "Pause");
+                _player.SetTransport(!CircleGuest); // the host leads a circle: a guest cannot pause, resume or skip
                 if (_story.Ended && !_endNoted)
                 {
                     _endNoted = true;
@@ -1291,9 +1566,13 @@ namespace HypaStories
                         if (Input.GetKeyDown(KeyCode.Escape)) { EndGames(); ReturnFromStoryGame(); }
                         break; // Space is the shout; P, T and M belong to the fight
                     }
-                    if (Input.GetKeyDown(KeyCode.Space)) _story.TogglePause();
-                    if (Input.GetKeyDown(KeyCode.RightArrow)) _story.Jump(1);
-                    if (Input.GetKeyDown(KeyCode.LeftArrow)) _story.Jump(-1);
+                    if (!CircleGuest) // as the buttons: the host leads a circle
+                    {
+                        if (Input.GetKeyDown(KeyCode.Space)) _story.TogglePause();
+                        if (Input.GetKeyDown(KeyCode.RightArrow)) _story.Jump(1);
+                        if (Input.GetKeyDown(KeyCode.LeftArrow)) _story.Jump(-1);
+                    }
+                    else if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.LeftArrow)) ShowHostOnlyTip();
                     if (Input.GetKeyDown(KeyCode.H) && (InCircle ? _ask.State == AskState.Idle : _ask.CanBegin) && !InHutTelling()) StartAsk();
                     if (Input.GetKeyDown(KeyCode.T)) OpenTry();
                     if (Input.GetKeyDown(KeyCode.Q)) { _qDown = Time.time; AskTap(); }
@@ -1326,7 +1605,11 @@ namespace HypaStories
         bool InHutTelling() => (_hut != null && _hut.Telling) || !_ui.gameObject.activeSelf;
 
         // Headset off, system menu or app switch: pause the story. It never resumes on its own.
-        void OnApplicationPause(bool paused) { if (paused) _story?.Pause(); }
+        void OnApplicationPause(bool paused)
+        {
+            if (paused) _story?.Pause();
+            else if (CircleGuest) _circle.CatchUp(); // back from the background: straight to where the host is now
+        }
         void OnApplicationFocus(bool focus) { if (!focus && !Application.isEditor) _story?.Pause(); }
 
         void OnDestroy()
@@ -1857,6 +2140,29 @@ namespace HypaStories
             _roomNote.Set(1f);
             var id = ++_roomNoteId;
             if (seconds > 0f) At(seconds, () => { if (id == _roomNoteId) HideRoomNote(); });
+        }
+
+        string CircleLink() => RoomCode.Link(RoomCode.SiteOf(Application.absoluteURL) ?? RoomCode.DefaultSite, _circle.Code);
+
+        /// <summary>Keeps the circle's code in front of you until you leave, with buttons to copy it (or its join link) to send to a friend.</summary>
+        void ShowCircleCode()
+        {
+            if (!InCircle) return;
+            _codeChipText.text = "Circle " + _circle.Code;
+            _copyCode.SetLabel("Copy code");
+            _copyLink.SetLabel("Copy link");
+            _codeChip.Refresh();
+            _codeChip.Set(1f);
+            _codeChip.GetComponent<FollowView>().Snap();
+        }
+
+        void CopyCircle(bool link)
+        {
+            if (!InCircle) return;
+            GUIUtility.systemCopyBuffer = link ? CircleLink() : _circle.Code;
+            (link ? _copyLink : _copyCode).SetLabel("Copied");
+            var id = ++_copiedId;
+            At(1.5f, () => { if (id == _copiedId && _copyCode != null) { _copyCode.SetLabel("Copy code"); _copyLink.SetLabel("Copy link"); } });
         }
 
         void HideRoomNote()
