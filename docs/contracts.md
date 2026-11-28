@@ -127,12 +127,30 @@ rooms/{code}/players/{uid}   { name, platform, seat: 0|1, online, handUp, lastSe
 rooms/{code}/poses/{uid}     { h: [x,y,z,qx,qy,qz,qw], l: [...], r: [...], t } // ≤ 10 Hz, head + hands; an untracked hand is left out
 rooms/{code}/answers/{n}     { uid, q, i, text, last? }                         // one sentence of an answer; n counts up from 0
 rooms/{code}/game/{uid}      { startedAt, finishedMs, score }
+circleLinks/{circleUid}      { account?, accountType, reason, platform, at }    // a circle identity's account; server-read only
 ```
 
 - `IRoomSync` (`Interfaces.cs`) is the contract G09 implements; the types are in `Rooms.cs`. Create a room (you take seat 0), join
   (seat 1; `RoomException` NotFound, Full or Expired), leave, host-only state and clock, your own
   entry and hand, poses (fire and forget, at most 10 a second), answer sentences, game results, and events for each. `ServerTimeMs` estimates the
   server clock (see "Server time" below); `RoomClock.ElapsedMs(serverNow)` says how far into the line both players are.
+- Room identity: `IRoomSync.Uid` and `IRoomSync.Identity` (`RoomIdentity`), set by create and join. Normally the signed-in
+  user's own uid. When their token can't be used, the client falls back to a *circle identity* so a circle is always made: a
+  separate anonymous user, one per account per device (web: a second Firebase app `hypa-circle-{account uid}`, or
+  `hypa-circle` with no sign-in; REST: `RestCircleAuth`, refresh tokens by account in `CircleRefreshTokenStore`). The player's
+  own sign-in, progress and profile are not touched; the room carries their `name`. Compare players and the host against
+  `IRoomSync.Uid`, never the auth uid. The choice is made per room and kept for that room.
+  - Reasons (`RoomFallbackReasons`): `no_sign_in` (nobody signed in and sign-in failed), `token_failed` (expired or revoked
+    session, deleted or disabled account), `token_timeout` (no token within 10 s), `refused` (the database refused the user:
+    every create code, or the join read), `write_timeout` (a write as the user never finished; on the web the retry takes a
+    fresh code and the queued write is undone if it lands). A network error or a taken code is not a reason: those fail or
+    pick another code as before.
+  - Tracing (`circleLinks/{circleUid}`): the circle identity writes `account` (the player's uid; absent when there was no
+    sign-in), `accountType` (`anonymous`, `linked`, `none` exactly when there is no `account`, or `unknown`), `reason`,
+    `platform` and `at` (server time), each time a room falls back to it. Only the server reads it (Functions, the console);
+    a client can write only its own. To trace a room's player: `rooms/{code}/players/{uid}`, then `circleLinks/{uid}`; no
+    entry means `uid` is the player's own account. A link that can't be written is logged and never stops the circle.
+  - Logs: `StoryApp` logs the room code with `RoomIdentity.ToString()` (uids, type and reason; never a token).
 - Seats: `RoomSeats.MaxPlayers` (2 for G09; P06 raises it to 8 together with the `seat` rule).
 - `FakeRoomSync` clients on the same `FakeRoomServer` see each other like two devices (tests: `HybridRoomsTests`).
 - Codes: `RoomCode.New()`, 5 letters from `BCDFGHJKLMNPQRSTVWXZ` (no vowels, so no words; no Y), shown and compared in upper case.
@@ -155,13 +173,27 @@ rooms/{code}/game/{uid}      { startedAt, finishedMs, score }
 
 - The host is *gone* when their `players` entry is missing, or `online` is false, or `lastSeen` is more than 10 s old
   (`RoomPresence.TimeoutMs`). A host who leaves while another player is online hands the room over; the room closes only
-  when nobody else is online. A room whose host is lost with nobody to take it is deleted by `cleanupRooms` after 2 hours.
+  when nobody else holds a seat (`RoomLeave.OthersSeated`): a friend who is offline for a moment (a page reload) keeps it,
+  and takes it over when they come back. A room whose host is lost with nobody to take it is deleted by `cleanupRooms` after 2 hours.
 - The new host is the online player, other than the old host, with the lowest seat (`RoomHandover.NextHost`; for two players, the
   guest). Every client works this out the same way and the right one writes `host` = their own uid. The rules accept any
   online player of the room, only for themselves and only while the host is gone; if two try, the first write wins and the
   other is refused. Seats do not move: only `host` does.
 - The implementation does this on its own when it sees the host gone (a `RoomChanged` carries the new `host`, and `IsHost`
   follows). The old host who comes back rejoins as a guest.
+- Leaving and coming back: a player who leaves while another is online may rejoin with the same code for as long as the room
+  lives (the app offers it, optional: `CircleRejoin`). A guest rejoins into a free seat. A player who left as host and comes
+  back before the friend has taken the room waits up to 5 s for the handover (the friend takes it as soon as their entry is
+  gone), so they come back as a guest; if nobody takes it they are the host again and carry on from the room's `clock`
+  line instead of restarting the story. A room you were alone in closes as you leave, so there is nothing to rejoin. After a
+  leave or close the client forgets the old room's players, poses and host, so a rejoin reports the players afresh.
+- The host picks the story: `IRoomSync.SetStoryAsync(storyId, language)` (host only; the rules already let only the host write
+  `storyId` and `language`). Back from a story keeps both players in the circle: the host's `CircleSession.ReturnToListAsync`
+  writes a paused clock at line 0 and state `lobby`, so the guest's story stops and no line of the old story carries into
+  the next; the host's next pick (`ChangeStoryAsync`, then state `story`) loads and plays on the guest's device. A guest can
+  only play the room's story. Leave is a button on the circle's card. Clients listen to `storyId` and `language` too.
+- The host leads: only the host pauses, resumes or skips. A guest's controls are disabled, and a guest whose story stopped on
+  their own device (app in the background, camp hidden) picks up at the host's current line (`CircleSession.CatchUp`).
 - Presence on disconnect only sets `players/{uid}/online` to false. Never register an `onDisconnect` that removes the room or a
   `players` entry: it would close the room under the player about to take it.
 - `lastSeen` (server time, never in the future) is for clients with no `onDisconnect`, such as REST on Quest and phones: they

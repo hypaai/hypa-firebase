@@ -57,7 +57,7 @@ namespace HypaFirebase.Native
             }
             catch (OnDeviceModelException e)
             {
-                return report.Append($"[FAIL] {e.Code}\nRESULT: the router would use the cloud.").ToString();
+                return report.Append($"[FAIL] {e.Reason}\nRESULT: the router would use the cloud.").ToString();
             }
         }
     }

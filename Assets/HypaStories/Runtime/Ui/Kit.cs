@@ -65,6 +65,7 @@ namespace HypaStories
             OpacityId = Shader.PropertyToID("_Opacity");
 
         internal void Init(MeshRenderer r) { _r = r; _m = new MaterialPropertyBlock(); }
+        internal bool Seen() => _r != null && _r.enabled && _alpha * _group > 0.05f;
 
         public float Alpha { get => _alpha; set { _alpha = value; Apply(); } }
         public void SetGroupAlpha(float a) { _group = a; Apply(); }
@@ -136,10 +137,27 @@ namespace HypaStories
         public TextMeshPro Label;
         public KitStyle Style;
         public Action OnPress, OnLong;
+        /// <summary>A pinch on the button while it is not <see cref="Interactable"/>: say why (a tooltip), instead of doing nothing.</summary>
+        public Action OnBlocked;
         /// <summary>No glow when hovered or selected (dense option grids); the selected edge still shows. Off by default.</summary>
         public bool Flat;
         public bool Selected { get => _selected; set { _selected = value; Paint(); } }
         public PinchTarget Target { get; private set; }
+        /// <summary>False: drawn dimmed (<see cref="KitStyle.Dim"/>, faint icon and label) and pinches do nothing.</summary>
+        public bool Interactable
+        {
+            get => _interactable;
+            set
+            {
+                if (_interactable == value) return;
+                _interactable = value;
+                if (Icon != null) { if (!value) _iconAlpha = Icon.Alpha; Icon.Alpha = value ? _iconAlpha : _iconAlpha * 0.35f; }
+                if (Label != null) Label.alpha = value ? 1f : 0.35f;
+                Paint();
+            }
+        }
+        bool _interactable = true;
+        float _iconAlpha = 1f;
         bool _selected, _hover;
         float _h, _press, _lift;
         Vector3 _scale = Vector3.one;
@@ -150,6 +168,7 @@ namespace HypaStories
             target.OnHover = on => { _hover = on; };
             target.OnPinch = k =>
             {
+                if (!_interactable) { if (k != PinchKind.None) { _press = 0.4f; OnBlocked?.Invoke(); } return; }
                 if (k == PinchKind.Short) { _press = 1f; OnPress?.Invoke(); }
                 else if (k == PinchKind.Long) { _press = 1f; (OnLong ?? OnPress)?.Invoke(); }
             };
@@ -176,7 +195,7 @@ namespace HypaStories
         {
             if (Bg == null) return;
             var glow = Mathf.Max(_h, _selected ? 0.75f : 0f);
-            switch (Style)
+            switch (_interactable ? Style : KitStyle.Dim)
             {
                 case KitStyle.Primary:
                     Bg.Top = Color.Lerp(KitTheme.Ember, Color.white, 0.12f * _h);
@@ -355,6 +374,7 @@ namespace HypaStories
             r.receiveShadows = false;
             var p = go.AddComponent<KitPanel>();
             p.Init(r);
+            go.AddComponent<PointerZone>().Shown = p.Seen; // the hand's ray shows over the whole panel, not only its buttons
             p.Top = top; p.Bottom = bottom; p.Border = border; p.Radius = radius; p.Shadow = shadow;
             p.Resize(size);
             return p;
