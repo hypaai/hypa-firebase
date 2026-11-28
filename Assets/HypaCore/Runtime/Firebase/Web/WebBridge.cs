@@ -74,9 +74,12 @@ namespace HypaCore.Hybrid.Web
                 {
                     if (p.Chunks.Count > 0) { yield return p.Chunks.Dequeue(); continue; }
                     if (p.Done.Task.IsCompleted) { await p.Done.Task; yield break; } // rethrows a JS error
+                    // Await Arrived itself, never Task.WhenAny(Arrived, Done): with RunContinuationsAsynchronously, WhenAny's
+                    // continuation goes to the thread pool, which never runs in a WebGL build, so the stream would hang with its
+                    // chunks queued. A direct await resumes through Unity's context. Every chunk, ok, error and Abandon sets Arrived.
                     p.Arrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     using (ct.Register(() => Abandon(id, p)))
-                        await Task.WhenAny(p.Arrived.Task, p.Done.Task);
+                        await p.Arrived.Task;
                     ct.ThrowIfCancellationRequested();
                 }
             }
