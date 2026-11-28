@@ -1,0 +1,7 @@
+{
+  "name": "hypa-bridge-tests",
+  "private": true,
+  "type": "module",
+  "description": "Tests for Assets/WebGLTemplates/Hypa/firebase-bridge.js against a scripted Firebase SDK. No install needed (Node 20+). From the repository root: npm --prefix tools/bridge-tests test",
+  "scripts": { "test": "node --import ./register.mjs --test bridge.test.mjs" }
+}

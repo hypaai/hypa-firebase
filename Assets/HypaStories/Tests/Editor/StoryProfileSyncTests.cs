@@ -58,5 +58,19 @@ namespace HypaStories.Tests
             Assert.AreEqual(ProfileSyncAction.None, StoryProfileSync.Decide(null, null));
             Assert.AreEqual(ProfileSyncAction.Push, StoryProfileSync.Decide(Local(0), new UserProfile { username = "ade" }), "an unusable online copy is replaced");
         }
+
+        [Test] public void SwitchingToAnExistingAccount_KeepsThatCharacter()
+        {
+            var google = StoryProfileSync.ToUser(Local(100), "web");
+            google.username = "bola";
+            Assert.AreEqual(ProfileSyncAction.Pull, StoryProfileSync.Adopt(Local(300), google), "this device is newer, and still must not overwrite Google");
+            Assert.AreEqual("bola", StoryProfileSync.FromUser(google, null).username);
+        }
+
+        [Test] public void SwitchingToAnAccountWithNoCharacter_UploadsNothing()
+        {
+            Assert.AreEqual(ProfileSyncAction.None, StoryProfileSync.Adopt(Local(300), null));
+            Assert.AreEqual(ProfileSyncAction.None, StoryProfileSync.Adopt(Local(300), new UserProfile { username = "ade" }), "an unusable copy is not filled from this device");
+        }
     }
 }

@@ -21,8 +21,8 @@ namespace HypaCore
         {
             BaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? DefaultBaseUrl : baseUrl.Trim().TrimEnd('/');
             if (HasProxy && (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri)
-                || (uri.Scheme != "https" && !(uri.Scheme == "http" && IsLocalHost(uri.Host)))))
-                throw new ArgumentException("Proxy URL must use HTTPS, or HTTP on this computer or the local network for emulators.", nameof(baseUrl));
+                || (uri.Scheme != "https" && !(uri.Scheme == "http" && (uri.IsLoopback || IsLocalHost(uri.Host))))))
+                throw new ArgumentException("Proxy URL must use HTTPS, or HTTP on this machine or the local network for emulators.", nameof(baseUrl));
             DebugMode = debugMode;
             AuthEmulatorUrl = authEmulatorUrl;
         }
@@ -51,9 +51,7 @@ namespace HypaCore
             string debug = null;
             string authEmulatorUrl = null;
 #if UNITY_WEBGL && !UNITY_EDITOR
-            if (string.IsNullOrWhiteSpace(url) && Uri.TryCreate(Application.absoluteURL, UriKind.Absolute, out var page)
-                && (page.Scheme == "https" || (page.Scheme == "http" && IsLocalHost(page.Host))))
-                url = page.GetLeftPart(UriPartial.Authority);
+            url = WebProxyUrl(Application.absoluteURL, url);
 #endif
             if (Application.isEditor)
             {
@@ -72,15 +70,28 @@ namespace HypaCore
         }
 
         /// <summary>
-        /// This computer (localhost, 127.0.0.1) or the local network (a private IPv4 address or a .local name): where the emulators
-        /// run, and where a phone on the same Wi-Fi reaches them.
+        /// The proxy a web page uses. A page served from this machine or the local network (development: the Hosting emulator on
+        /// port 5002, which rewrites <c>/hypa/**</c> to the Functions emulator) uses its own origin, never the configured live
+        /// proxy: the live one refuses such pages (CORS) and would not accept the emulators' tokens anyway. Otherwise the
+        /// configured proxy, or the page's own origin when none is configured.
         /// </summary>
+        public static string WebProxyUrl(string pageUrl, string configured)
+        {
+            if (!Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) || (page.Scheme != "http" && page.Scheme != "https"))
+                return configured;
+            if (page.IsLoopback || IsLocalHost(page.Host)) return page.GetLeftPart(UriPartial.Authority);
+            if (string.IsNullOrWhiteSpace(configured) && page.Scheme == "https") return page.GetLeftPart(UriPartial.Authority);
+            return configured;
+        }
+
+        /// <summary>This machine or the local network: localhost, 127.0.0.1, *.local, or a private IPv4 address (10/8, 172.16/12, 192.168/16).</summary>
         public static bool IsLocalHost(string host)
         {
-            if (host == "localhost" || host == "127.0.0.1" || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.IsNullOrEmpty(host)) return false;
+            if (host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)) return true;
             if (!System.Net.IPAddress.TryParse(host, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
             var b = ip.GetAddressBytes();
-            return b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
+            return b[0] == 127 || b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168);
         }
 
         /// <summary>true / 1 / yes / on, any case.</summary>

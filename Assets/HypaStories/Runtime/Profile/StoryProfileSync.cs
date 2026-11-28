@@ -12,6 +12,9 @@ namespace HypaStories
     {
         static bool _started;
         static SynchronizationContext _main;
+        static string _accountUid;
+        static int _generation; // bumps when the signed-in account changes, so a push from the previous account is dropped
+        static bool _adopting; // while the new account's character is loading, nothing from this device is uploaded
 
         public static event Action<StoryProfile> Updated;
 
@@ -23,11 +26,22 @@ namespace HypaStories
             if (_started) return;
             _started = true;
             _main = SynchronizationContext.Current;
-            StoryProfileStore.Saved += profile => _ = PushAsync(profile);
+            StoryProfileStore.Saved += profile => _ = PushAsync(profile, _generation);
             HybridServices.Upgraded += () => OnMain(() => _ = PullAsync());
-            // Sign in to sync can switch this device to an account made elsewhere (G08): that account's character, if newer, comes too.
-            HybridServices.Current.Auth.UidChanged += uid => OnMain(() => _ = PullAsync());
+            // The first sign-in syncs normally. A later change is Sign in to sync switching to an account that already
+            // has a player: that account's character is used, and this device's is not uploaded over it.
+            HybridServices.Current.Auth.UidChanged += uid => OnMain(() => AccountChanged(uid));
             FirstPull = PullAsync();
+        }
+
+        static void AccountChanged(string uid)
+        {
+            if (string.IsNullOrEmpty(uid)) return;
+            var first = _accountUid == null;
+            _accountUid = uid;
+            if (first) { _ = PullAsync(); return; }
+            _adopting = true;
+            _ = AdoptAccountAsync(++_generation);
         }
 
         public static UserProfile ToUser(StoryProfile profile, string device)
@@ -77,6 +91,16 @@ namespace HypaStories
             return ProfileSyncAction.None;
         }
 
+        /// <summary>
+        /// The signed-in account changed. The Google character is used when it is usable, even if this device's is newer.
+        /// Nothing is uploaded: the previous account's character stays on this device only.
+        /// </summary>
+        public static ProfileSyncAction Adopt(StoryProfile local, UserProfile remote)
+        {
+            _ = local; // the previous account's character is never uploaded onto the new one
+            return FromUser(remote, null) != null ? ProfileSyncAction.Pull : ProfileSyncAction.None;
+        }
+
         public static async Task PullAsync()
         {
             UserProfile remote;
@@ -93,14 +117,34 @@ namespace HypaStories
                         Updated?.Invoke(StoryProfileStore.Load());
                         break;
                     case ProfileSyncAction.Push:
-                        _ = PushAsync(local);
+                        _ = PushAsync(local, _generation);
                         break;
                 }
             });
         }
 
-        static async Task PushAsync(StoryProfile profile)
+        static async Task AdoptAccountAsync(int generation)
         {
+            UserProfile remote = null;
+            Exception error = null;
+            try { remote = await HybridServices.Current.Profiles.LoadAsync(); }
+            catch (Exception e) { error = e; }
+            if (generation != _generation) return; // a newer switch owns the hold
+            OnMain(() =>
+            {
+                if (generation != _generation) return;
+                _adopting = false;
+                if (error != null) { Debug.LogWarning($"Hypa Stories: profile not loaded ({error.GetType().Name})."); return; }
+                var local = StoryProfileStore.Load();
+                if (Adopt(local, remote) != ProfileSyncAction.Pull) return;
+                StoryProfileStore.Save(FromUser(remote, local?.localId), false);
+                Updated?.Invoke(StoryProfileStore.Load());
+            });
+        }
+
+        static async Task PushAsync(StoryProfile profile, int generation)
+        {
+            if (_adopting || generation != _generation) return;
             try { await HybridServices.Current.Profiles.SaveAsync(ToUser(profile, HybridStoryQa.Device())); }
             catch (Exception e) { Debug.LogWarning($"Hypa Stories: profile not saved online ({e.GetType().Name})."); }
         }
