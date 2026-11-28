@@ -29,6 +29,8 @@ namespace HypaCore
     {
         public const string LensSavedWords = "lens.saved";
         public const string StoriesProfile = "stories.profile";
+        /// <summary>Open Stories at the Story Circle lobby (G09). A share link in the page's URL is joined from there.</summary>
+        public const string StoryCircle = "stories.circle";
         static string _pending;
         public static void Request(string view) => _pending = view;
         public static bool Consume(string view)
@@ -97,6 +99,8 @@ namespace HypaCore
         System.Collections.IEnumerator StartNextFrame()
         {
             yield return null;
+            // A Story Circle share link (…/circle/ABCDE) goes straight to the lobby, which joins it.
+            if (HypaCore.Hybrid.RoomCode.FromLink(Application.absoluteURL) != null) { AppRouter.Request(AppRouter.StoryCircle); Open(HypaScenes.Story); yield break; }
             if (openLastModeOnStart) Open(HypaSettings.LastMode);
             else ShowMenu(true); // the Home card is the first thing the user sees
         }
@@ -210,11 +214,11 @@ namespace HypaCore
             _menu.SetParent(_anchor, false);
             _menu.localPosition = Vector3.zero; // dead centre of the view (a mode's HUD steps aside while Home is up)
 #if HYPA_FLAT
-            const float w = 0.32f, h = 0.46f, titleY = 0.18f;
-            const float playY = 0.075f, characterY = 0.005f, helpY = -0.065f, statusY = -0.18f;
+            const float w = 0.32f, h = 0.54f, titleY = 0.22f;
+            const float playY = 0.125f, characterY = 0.055f, circleY = -0.015f, helpY = -0.085f, statusY = -0.22f;
 #else
-            const float w = 0.32f, h = 0.50f, titleY = 0.20f;
-            const float playY = 0.105f, characterY = 0.035f, lensY = -0.035f, helpY = -0.105f, statusY = -0.195f;
+            const float w = 0.32f, h = 0.56f, titleY = 0.23f;
+            const float playY = 0.135f, characterY = 0.065f, lensY = -0.005f, circleY = -0.075f, helpY = -0.145f, statusY = -0.225f;
 #endif
             Ui.Quad("bg", _menu, new Vector3(0, 0, 0.003f), new Vector2(w, h), Ui.Panel, true, rounded: true).AddComponent<PinchTarget>();
             var logo = Resources.Load<Texture2D>(LogoResource);
@@ -232,6 +236,7 @@ namespace HypaCore
 #if !HYPA_FLAT
             Ui.Button("Lens (beta)", _menu, new Vector3(0, lensY, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => OpenOrResume(HypaScenes.Lens));
 #endif
+            Ui.Button("Story Circle", _menu, new Vector3(0, circleY, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => { AppRouter.Request(AppRouter.StoryCircle); Open(HypaScenes.Story); });
             Ui.Button("How it works", _menu, new Vector3(0, helpY, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => ShowHelp(true));
 #if UNITY_WEBGL
             BuildOnDeviceRow();
@@ -298,7 +303,7 @@ namespace HypaCore
         /// <summary>On-device model status on Home (web): ready, downloadable (select to download), downloading, or not here.</summary>
         void BuildOnDeviceRow()
         {
-            _onDevice = Ui.Button("On-device AI", _menu, new Vector3(0, -0.125f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, OnDevicePressed);
+            _onDevice = Ui.Button("On-device AI", _menu, new Vector3(0, -0.155f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, OnDevicePressed);
             if (HybridServices.Current.OnDevice is ChromeNanoModel nano) nano.Changed += ShowOnDeviceStatus;
             ShowOnDeviceStatus();
         }
@@ -339,7 +344,7 @@ namespace HypaCore
         /// </summary>
         void BuildPhoneOnDeviceRow()
         {
-            _phoneOnDevice = Ui.Button("On-device AI", _menu, new Vector3(0, -0.125f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, OnPhoneOnDevicePressed);
+            _phoneOnDevice = Ui.Button("On-device AI", _menu, new Vector3(0, -0.155f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, OnPhoneOnDevicePressed);
             _setup = new OnDeviceSetup(HybridServices.Current.OnDevice);
             _setup.Changed += () => _setupChanged = true;
             _setupChanged = true;
