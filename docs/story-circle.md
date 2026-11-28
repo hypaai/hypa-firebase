@@ -43,12 +43,17 @@ proxy refuses local pages):
 ```sh
 python3 tools/appcheck-debug.py register   # once: the debug token, registered for web, iOS, Android and Quest
 python3 tools/appcheck-debug.py web        # the live web config + token, in hypa_client_config_local.json (git-ignored)
-python3 tools/appcheck-debug.py ios        # (and android / quest) the same for the apps on connected devices
+python3 tools/appcheck-debug.py bake       # the live config of iOS, Android and Quest, built into every local build
 tools/build.sh web
+tools/build.sh ios --device "Joshua iPhone" --team <team id>   # build, sign, install and launch on a connected iPhone
 firebase emulators:start --project hypa-firebase --only functions,firestore,hosting   # the proxy and its quota are local; the app uses live Firebase
 ```
 
-Open `http://localhost:5002`. Never deploy a build made with the local config: it carries the debug token.
+Open `http://localhost:5002`. With `bake` done once, every rebuild stays live: a fresh install needs nothing pushed to the device
+(`python3 tools/appcheck-debug.py ios|android|quest` still pushes a file to one device, which wins over the built-in config).
+`appcheck-debug.py web` only fills in what the local config lacks (it restores the reCAPTCHA site key from App Check), and on a
+local page the bridge starts App Check with the debug token even without one. Never deploy or ship a build made with the local
+config or the baked file: it carries the debug token (`HypaBuild` warns when it does).
 
 ## 1. Two players on one Mac, no cloud (the emulators)
 

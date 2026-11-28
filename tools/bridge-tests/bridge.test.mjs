@@ -1,11 +1,12 @@
 // Story Circle identity in firebase-bridge.js: a circle is made whatever happens to the player's token, and every circle
 // identity is traced to the player's account (circleLinks/{uid}). Run: node --import ./register.mjs --test bridge.test.mjs
 import assert from "node:assert/strict";
-import { beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import { read, reconnect, reset, seed } from "./fake-firebase.mjs";
 
 const fake = globalThis.fake;
 globalThis.location = { hostname: "hypa-firebase.web.app" };
+globalThis.self = globalThis; // the browser's global, where the bridge sets FIREBASE_APPCHECK_DEBUG_TOKEN
 const BRIDGE = new URL("../../Assets/WebGLTemplates/Hypa/firebase-bridge.js", import.meta.url).href;
 const ROOM_CODE = /^[BCDFGHJKLMNPQRSTVWXZ]{5}$/;
 const me = { name: "Ada", platform: "web" };
@@ -493,5 +494,53 @@ describe("the host picks the next story", () => {
     fake.writes = [];
     await c("roomSetStory", { storyId: "s2", language: "en" });
     assert.ok(fake.writes.length === 2 && fake.writes.every(([app]) => app === "hypa-circle-player"));
+  });
+});
+
+describe("App Check on a local page (the debug token)", () => {
+  // bridge() starts at hypa-firebase.web.app; these pages are local
+  const onPage = (host) => { globalThis.location = { hostname: host }; delete globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN; };
+  afterEach(() => { globalThis.location = { hostname: "hypa-firebase.web.app" }; delete globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN; });
+
+  it("uses the shared debug token and starts App Check even with no reCAPTCHA site key", async () => {
+    onPage("localhost");
+    await bridge({ recaptchaEnterpriseSiteKey: "", appCheckDebugToken: "shared-token" });
+    assert.equal(globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN, "shared-token");
+    assert.equal(fake.appChecks.length, 1, "App Check is on, so the live services accept the page");
+    assert.ok(!warnings.some((w) => w.includes("App Check is off")));
+  });
+
+  it("the circle identity's app gets App Check too", async () => {
+    onPage("192.168.1.20");
+    fake.mainToken = "dead";
+    const c = await bridge({ recaptchaEnterpriseSiteKey: "", appCheckDebugToken: "shared-token" });
+    await create(c);
+    assert.deepEqual(fake.appChecks.map(([app]) => app).sort(), ["[DEFAULT]", "hypa-circle-player"]);
+  });
+
+  it("with a site key, the site key is used (the debug token still applies on a local page)", async () => {
+    onPage("localhost");
+    await bridge({ recaptchaEnterpriseSiteKey: "real-key", appCheckDebugToken: "shared-token" });
+    assert.deepEqual(fake.appChecks[0], ["[DEFAULT]", "real-key"]);
+  });
+
+  it("a public page never uses a debug token, even if a build carries one", async () => {
+    onPage("hypa-firebase.web.app");
+    await bridge({ recaptchaEnterpriseSiteKey: "real-key", appCheckDebugToken: "shared-token" });
+    assert.equal(globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN, undefined);
+    assert.deepEqual(fake.appChecks[0], ["[DEFAULT]", "real-key"]);
+  });
+
+  it("a public page with no site key: App Check off, and it says so", async () => {
+    onPage("hypa-firebase.web.app");
+    await bridge({ recaptchaEnterpriseSiteKey: "", appCheckDebugToken: "shared-token" });
+    assert.equal(fake.appChecks.length, 0);
+    assert.ok(warnings.some((w) => w.includes("App Check is off")));
+  });
+
+  it("a local page with no token asks the SDK to print one", async () => {
+    onPage("localhost");
+    await bridge({ recaptchaEnterpriseSiteKey: "real-key" });
+    assert.equal(globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN, true);
   });
 });

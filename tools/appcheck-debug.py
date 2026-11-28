@@ -6,8 +6,12 @@
   python3 tools/appcheck-debug.py ios [device] write hypa.firebase.local.json and copy it into the iOS app (default "Joshua iPhone")
   python3 tools/appcheck-debug.py android      ... and push it to the Android phone app (adb)
   python3 tools/appcheck-debug.py quest        ... and push it to the Quest app (adb)
-  python3 tools/appcheck-debug.py web          write Assets/HypaFirebase/Resources/hypa_client_config_local.json (git-ignored)
-  python3 tools/appcheck-debug.py all          token + register + web + whichever devices are connected
+  python3 tools/appcheck-debug.py web          fill in Assets/HypaFirebase/Resources/hypa_client_config_local.json (git-ignored),
+                                               keeping what is already there (the reCAPTCHA key, the proxy, ...)
+  python3 tools/appcheck-debug.py bake         write Assets/HypaFirebase/Resources/hypa_firebase_local.json (git-ignored): the live
+                                               config of iOS, Android and Quest, carried by every local build, so a fresh
+                                               install is live without pushing anything
+  python3 tools/appcheck-debug.py all          token + register + web + bake + whichever devices are connected
 
 A debug token lets its holder pass App Check: it is never printed, never committed, and only for development builds. The web
 page uses it only when served from this machine or the local network; never deploy a web build made with it.
@@ -31,6 +35,7 @@ TOKEN_FILE = os.path.join(ROOT, ".appcheck-debug-token")
 REGISTERED_FILE = os.path.join(ROOT, ".appcheck-debug-token.registered")
 CLIENT_CONFIG = os.path.join(ROOT, "Assets/HypaFirebase/Resources/hypa_client_config.json")
 LOCAL_CLIENT_CONFIG = os.path.join(ROOT, "Assets/HypaFirebase/Resources/hypa_client_config_local.json")
+BAKED_CONFIG = os.path.join(ROOT, "Assets/HypaFirebase/Resources/hypa_firebase_local.json")  # FirebaseStartup.BakedResource
 DEVICE_CONFIG = os.path.join(ROOT, "hypa.firebase.local.json")  # git-ignored; the copy pushed to devices
 CONFIG_NAME = "hypa.firebase.local.json"  # QuestRestSpike.ConfigFile
 
@@ -130,7 +135,8 @@ def register():
         print(f"{platform}: registered.")
 
 
-def device_config(platform):
+def native_config(platform):
+    """hypa.firebase.local.json for one app: its own public config, the database, and the shared token."""
     sdk = sdk_config(platform)
     database = sdk.get("databaseURL") or web_config()["firebaseWeb"].get("databaseURL", "")
     config = {
@@ -140,6 +146,17 @@ def device_config(platform):
     missing = [k for k, v in config.items() if not v]
     if missing:
         fail(f"{platform}: the config is missing {', '.join(missing)}.")
+    return config
+
+
+def write_secret_json(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=2)
+
+
+def device_config(platform):
+    config = native_config(platform)
     fd = os.open(DEVICE_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(config, f, indent=2)
@@ -167,20 +184,50 @@ def push_android(platform):
     print(f"{platform}: {CONFIG_NAME} pushed to {APPS[platform]['package']}. Close and reopen the app.")
 
 
+def recaptcha_site_key():
+    """The web app's reCAPTCHA Enterprise site key, as App Check has it (public; used by the deployed site too)."""
+    try:
+        access = subprocess.run(["gcloud", "auth", "print-access-token"], check=True, capture_output=True, text=True).stdout.strip()
+        req = urllib.request.Request(
+            f"https://firebaseappcheck.googleapis.com/v1/projects/{PROJECT}/apps/{APPS['web']['appId']}/recaptchaEnterpriseConfig",
+            headers={"Authorization": "Bearer " + access, "x-goog-user-project": PROJECT})
+        with urllib.request.urlopen(req, timeout=30) as res:
+            return json.load(res).get("siteKey", "")
+    except Exception:
+        return ""
+
+
 def write_web():
-    config = web_config()
+    # Fill in, never replace: the local config may hold values this script does not know (the deployed site's own copy is a
+    # CI secret), and losing one, such as the reCAPTCHA key, switches App Check off.
+    try:
+        with open(LOCAL_CLIENT_CONFIG) as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        config = web_config()
+    for key, value in web_config().items():
+        config.setdefault(key, value)
     sdk = sdk_config("web")
     web = config.setdefault("firebaseWeb", {})
     for key in ("apiKey", "authDomain", "databaseURL", "projectId", "storageBucket", "messagingSenderId", "appId"):
-        if sdk.get(key):
+        if sdk.get(key) and not web.get(key):
             web[key] = sdk[key]
+    if not web.get("recaptchaEnterpriseSiteKey"):
+        web["recaptchaEnterpriseSiteKey"] = recaptcha_site_key()
+        if not web["recaptchaEnterpriseSiteKey"]:
+            print("web: no reCAPTCHA site key found; local pages still use the debug token.")
     config["appCheckDebugToken"] = token()
-    fd = os.open(LOCAL_CLIENT_CONFIG, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(config, f, indent=2)
+    write_secret_json(LOCAL_CLIENT_CONFIG, config)
     print("web: wrote hypa_client_config_local.json (git-ignored). Build the web player (tools/build.sh web), serve it with\n"
           "     firebase emulators:start --project hypa-firebase --only functions,firestore,hosting\n"
           "     and open http://localhost:5002 (live is the default; ?firebase=emulators for the emulators). Never deploy that build: it carries the debug token.")
+
+
+def bake():
+    """The live config of every native app in one git-ignored resource: local builds carry it, so a fresh install is live."""
+    write_secret_json(BAKED_CONFIG, {p: native_config(p) for p in ("ios", "android", "quest")})
+    print("bake: wrote hypa_firebase_local.json (git-ignored). Every local iOS, Android and Quest build now starts on the live\n"
+          "      project. It carries the debug token: development builds only, never a store build.")
 
 
 def adb_devices():
@@ -207,9 +254,12 @@ def main():
         push_android(cmd)
     elif cmd == "web":
         write_web()
+    elif cmd == "bake":
+        bake()
     elif cmd == "all":
         register()
         write_web()
+        bake()
         for line in adb_devices():
             push_android("quest" if "Quest" in line or "eureka" in line or "hollywood" in line else "android")
         ios = subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, text=True).stdout

@@ -277,3 +277,17 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
 - `AskFlow.Logged` stays (the Quest app removed it for its store build; this project's logs use it).
 - Tests: Unity EditMode 659/659 pass locally (6000.6.8f1). Not yet played on a device.
 - `deploy-web.yml` fetches the storyteller and the camp's recorded sounds (licensed, kept out of Git) from a private hypa-firebase bucket, `gs://hypa-firebase-restricted-media`, before it builds; only the deploy service account can read it.
+
+## Development builds stay live across rebuilds
+
+- One App Check debug token for every platform (`tools/appcheck-debug.py`: made locally, registered under the four Firebase
+  apps, never printed or committed). Local web pages use the live project by default (`?firebase=emulators` to opt out).
+- `appcheck-debug.py bake` builds the live config of iOS, Android and Quest into local builds (git-ignored
+  `hypa_firebase_local.json`, read by `FirebaseStartup` when the device has no file of its own), so a fresh install is live.
+- `appcheck-debug.py web` fills in the local web config instead of replacing it: replacing it had dropped the reCAPTCHA site
+  key, App Check went off, and the live services refused the page (no connection, no speech). The bridge now starts App Check
+  with the debug token on a local page even without a site key.
+- `HypaBuild` warns when a build carries the debug token. `tools/build.sh ios --device <name|udid> --team <id>` builds, signs,
+  installs and launches on an iPhone (`--skip-unity` to reinstall the last build).
+- Tests: `BakedFirebaseConfigTests`, 6 more bridge tests (54).
+

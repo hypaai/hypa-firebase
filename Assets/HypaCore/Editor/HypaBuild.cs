@@ -67,6 +67,21 @@ namespace HypaCore.EditorTools
             }
         }
 
+        /// <summary>
+        /// A local build may carry the App Check debug token (tools/appcheck-debug.py: hypa_firebase_local.json for the apps, the
+        /// token in hypa_client_config_local.json for the web). That is what keeps local builds live; it must never ship.
+        /// </summary>
+        static void WarnIfCarryingDebugToken(Target target)
+        {
+            const string folder = "Assets/HypaFirebase/Resources/";
+            var native = target != Target.Web && System.IO.File.Exists(folder + "hypa_firebase_local.json");
+            var web = target == Target.Web && System.IO.File.Exists(folder + "hypa_client_config_local.json")
+                && System.IO.File.ReadAllText(folder + "hypa_client_config_local.json").Contains("\"appCheckDebugToken\"");
+            if (native || web)
+                Debug.LogWarning("Hypa: this build carries the App Check debug token (tools/appcheck-debug.py): for development "
+                    + "devices only. Never ship it or deploy it.");
+        }
+
         public static bool Build(Target target)
         {
             var buildTarget = target switch
@@ -117,6 +132,7 @@ namespace HypaCore.EditorTools
                     // Quest is Vulkan only; phones without Vulkan (and the emulator) fall back to OpenGL ES 3
                     PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.Vulkan, GraphicsDeviceType.OpenGLES3 });
                 }
+                WarnIfCarryingDebugToken(target);
                 var summary = BuildPipeline.BuildPlayer(options).summary;
                 Debug.Log($"Hypa: {target} build {summary.result}: {summary.outputPath} ({summary.totalErrors} errors, {summary.totalTime:mm\\:ss})");
                 return summary.result == BuildResult.Succeeded;

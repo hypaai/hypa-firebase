@@ -46,7 +46,8 @@ function init(config, ctx) {
   sendEvent = ctx.event;
   usingEmulators = config.emulators === true;
   firebaseConfig = config.firebase;
-  appCheckSiteKey = config.recaptchaEnterpriseSiteKey || null;
+  // the circle identity's app needs App Check too; on a local page the debug token stands in for a missing site key
+  appCheckSiteKey = config.recaptchaEnterpriseSiteKey || (!config.emulators && isLocalPage() && config.appCheckDebugToken ? "debug-token-only" : null);
   if (config.roomTimeoutMs > 0) tokenMs = writeMs = config.roomTimeoutMs; // tests only
   if (config.roomHandoverWaitMs >= 0) handoverWaitMs = config.roomHandoverWaitMs; // tests only
   const app = initializeApp(config.firebase);
@@ -54,10 +55,14 @@ function init(config, ctx) {
   // App Check debug provider: the shared token from tools/appcheck-debug.py if the local config has one (registered for every
   // platform), else a token the SDK prints in the console for you to register. Never on a public page.
   if (!config.emulators) {
-    if (isLocalPage()) self.FIREBASE_APPCHECK_DEBUG_TOKEN = config.appCheckDebugToken || true;
-    if (config.recaptchaEnterpriseSiteKey) {
+    const local = isLocalPage();
+    if (local) self.FIREBASE_APPCHECK_DEBUG_TOKEN = config.appCheckDebugToken || true;
+    // With a debug token the SDK never asks reCAPTCHA, so a local page needs no site key: a missing one must not switch
+    // App Check off there (the live services would then refuse every call).
+    const siteKey = config.recaptchaEnterpriseSiteKey || (local && config.appCheckDebugToken ? "debug-token-only" : "");
+    if (siteKey) {
       appCheck = initializeAppCheck(app, {
-        provider: new ReCaptchaEnterpriseProvider(config.recaptchaEnterpriseSiteKey), isTokenAutoRefreshEnabled: true,
+        provider: new ReCaptchaEnterpriseProvider(siteKey), isTokenAutoRefreshEnabled: true,
       });
     } else {
       console.warn("Hypa: no reCAPTCHA Enterprise site key, so App Check is off and enforced services will refuse calls.");

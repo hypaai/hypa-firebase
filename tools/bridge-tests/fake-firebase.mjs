@@ -28,6 +28,7 @@ export function reset() {
     listeners: [],        // { app, path, fn }
     disconnects: [],      // [app, path]
     signOuts: [],         // app names
+    appChecks: [],        // [app name, site key] for each initializeAppCheck
   });
 }
 reset();
@@ -85,8 +86,8 @@ export async function signOut(auth) { fake.signOuts.push(auth.app.name); auth.cu
 export async function linkWithPopup() {}
 export class GoogleAuthProvider {}
 export class OAuthProvider {}
-export function initializeAppCheck() { return {}; }
-export class ReCaptchaEnterpriseProvider {}
+export function initializeAppCheck(app, options) { fake.appChecks.push([app.name, options?.provider?.siteKey]); return {}; }
+export class ReCaptchaEnterpriseProvider { constructor(siteKey) { this.siteKey = siteKey; } }
 export async function getToken() { return { token: "app-check" }; }
 
 // ---------- Firestore, Remote Config, AI: not under test ----------

@@ -89,6 +89,9 @@ coverage/
 .secret.local
 Assets/HypaFirebase/Resources/hypa_client_config_local.json
 Assets/HypaFirebase/Resources/hypa_client_config_local.json.meta
+# the live config of the native apps with the App Check debug token (tools/appcheck-debug.py bake): local builds only
+Assets/HypaFirebase/Resources/hypa_firebase_local.json
+Assets/HypaFirebase/Resources/hypa_firebase_local.json.meta
 
 # Burst output from WebGL builds
 /Data/
