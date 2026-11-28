@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds Hypa Stories without opening the editor: tools/build.sh quest|android|ios|web. Output: Builds/<Target>.
+# Builds Hypa Stories without opening the editor: tools/build.sh quest|android|ios|ios-sim|web. Output: Builds/<Target>.
+# HYPA_DEV=1 makes a development build (ios-sim always is one).
 # Close the project in the Unity editor first (one editor per project). Set UNITY=/path/to/Unity to pick the editor.
 #
 # iOS straight onto a phone (Unity build, then Xcode compiles and signs, then install and launch):
@@ -10,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { echo "usage: tools/build.sh quest|android|ios|web  [ios: --device <name|udid> [--team <id>] [--skip-unity]]" >&2; exit 2; }
+usage() { echo "usage: tools/build.sh quest|android|ios|ios-sim|web  [ios: --device <name|udid> [--team <id>] [--skip-unity]]" >&2; exit 2; }
 target=${1:-}
 [ $# -gt 0 ] && shift
 device="" team=${HYPA_IOS_TEAM:-} skip_unity=0
@@ -24,7 +25,7 @@ while [ $# -gt 0 ]; do
 done
 case $target in
   quest|android) bt=Android ;;
-  ios) bt=iOS ;;
+  ios|ios-sim) bt=iOS ;;
   web) bt=WebGL ;;
   *) usage ;;
 esac
