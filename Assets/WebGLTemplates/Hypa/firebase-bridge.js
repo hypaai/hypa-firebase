@@ -84,15 +84,27 @@ function init(config, ctx) {
     rtdb = getDatabase(app);
     if (config.emulators) connectDatabaseEmulator(rtdb, location.hostname, 9000);
     onValue(ref(rtdb, ".info/serverTimeOffset"), (s) => sendEvent("roomOffset", s.val() || 0));
-    onValue(ref(rtdb, ".info/connected"), (s) => { if (s.val() === true && room && room.db === rtdb) rejoinPresence(); });
+    onValue(ref(rtdb, ".info/connected"), (s) => {
+      if (s.val() !== true) return;
+      flushStories(); // a story result queued offline merges with the server copy once the connection is back
+      if (room && room.db === rtdb) rejoinPresence();
+    });
   }
   rc = getRemoteConfig(app);
   ai = getAI(app, { backend: new GoogleAIBackend() });
+  let accountUid;
   onAuthStateChanged(auth, (user) => {
-    sendEvent("uid", user ? user.uid : null);
+    const next = user ? user.uid : null;
+    const previous = accountUid;
+    accountUid = next;
+    sendEvent("uid", next);
     watchProgress(user);
-    if (user && pendingSave) { const p = pendingSave; pendingSave = null; writeProgress(user, p); }
+    // A save made before the first sign-in belongs to that first account. A later switch must not copy it onto Google.
+    if (!pendingSave) return;
+    if (user && (previous == null || previous === next)) { const p = pendingSave; pendingSave = null; writeProgress(user, p); }
+    else if (previous && next !== previous) pendingSave = null;
   });
+  if (typeof self.addEventListener === "function") self.addEventListener("online", () => flushStories());
   // Resolves once the cached user (if any) is restored, so a returning player keeps their anonymous uid.
   ready = auth.authStateReady();
   return ready.then(() => null);
@@ -201,9 +213,13 @@ function see(updatedAt) {
 
 async function saveProgress(p) {
   see(p.updatedAt);
+  const at = auth.currentUser ? auth.currentUser.uid : null;
   await ready;
-  if (auth.currentUser) { writeProgress(auth.currentUser, p); return null; }
-  // Not signed in yet (first launch, maybe offline): keep the newest save and write it once sign-in succeeds.
+  const u = auth.currentUser;
+  // The account changed while this save was waiting: it belongs to the previous one, so it is not written.
+  if (at !== null && (!u || u.uid !== at)) return null;
+  if (u) { writeProgress(u, p); return null; }
+  // Not signed in yet (first launch, maybe offline): keep the newest save and write it once the first sign-in succeeds.
   pendingSave = p;
   signInAnonymously(auth).catch(() => {});
   return null;
@@ -803,7 +819,8 @@ async function roomSetClock({ clock }) {
   return null;
 }
 // Story results and saved words (G08): users/{uid}/stories/{storyId} and users/{uid}/words/{wordId}. Reads fall back to the
-// local cache offline. A story result is merged with what is already saved, so two saves at once keep the higher score.
+// local cache offline. A story result is merged in a transaction, so two saves keep the higher score. Offline, the result
+// waits and that merge runs once the connection is back: writing the cache now would replace another device's higher score.
 async function readDoc(ref) {
   try { return await getDoc(ref); } catch { return await getDocFromCache(ref).catch(() => null); }
 }
@@ -829,27 +846,43 @@ function mergeStory(a, b) {
   return merged;
 }
 
+// storyId results waiting to be merged on the server. The key is uid + story id.
+const pendingStories = new Map();
+
+function queueStory(uid, result) {
+  const key = uid + "\n" + result.storyId;
+  pendingStories.set(key, mergeStory(pendingStories.get(key) || null, result));
+}
+
+let flushing = null;
+function flushStories() {
+  if (flushing) return flushing;
+  flushing = (async () => {
+    for (const key of [...pendingStories.keys()]) {
+      const writing = pendingStories.get(key);
+      const split = key.indexOf("\n");
+      const story = doc(db, "users", key.slice(0, split), "stories", key.slice(split + 1));
+      try {
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(story);
+          tx.set(story, mergeStory(snap.exists() ? snap.data() : null, pendingStories.get(key) || writing));
+        });
+        if (pendingStories.get(key) === writing) pendingStories.delete(key);
+      } catch (e) {
+        if (e.code === "unavailable") return; // still offline: keep the queue and merge when the connection returns
+        console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
+        if (pendingStories.get(key) === writing) pendingStories.delete(key);
+      }
+    }
+  })().finally(() => { flushing = null; });
+  return flushing;
+}
+
 async function saveStory(result) {
   const u = await user();
-  const story = doc(db, "users", u.uid, "stories", result.storyId);
-  try {
-    await runTransaction(db, async (tx) => {
-      const snap = await tx.get(story);
-      tx.set(story, mergeStory(snap.exists() ? snap.data() : null, result));
-    });
-  } catch (e) {
-    if (e.code !== "unavailable") {
-      console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
-      return null;
-    }
-    // Offline: merge with the cached copy and queue that. A plain replace would drop the higher score.
-    try {
-      const snap = await getDocFromCache(story);
-      await setDoc(story, mergeStory(snap && snap.exists() ? snap.data() : null, result));
-    } catch (e2) {
-      console.warn("Hypa: story result not saved (" + (e2.code || e2.name) + ").");
-    }
-  }
+  if (!auth.currentUser || auth.currentUser.uid !== u.uid) return null;
+  queueStory(u.uid, result);
+  await flushStories();
   return null;
 }
 

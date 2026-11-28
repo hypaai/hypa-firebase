@@ -29,7 +29,9 @@ export function reset() {
     disconnects: [],      // [app, path]
     signOuts: [],         // app names
     appChecks: [],        // [app name, site key] for each initializeAppCheck
-    docs: {},             // Firestore path -> document
+    docs: {},             // Firestore path -> document (what a transaction reads)
+    cache: {},            // a possibly stale local cache; an offline save must not write this over docs
+    txCode: null,         // when set, runTransaction fails with this code
     txTail: null,         // transactions run one after another
   });
 }
@@ -101,9 +103,13 @@ export function persistentMultipleTabManager() {}
 const snap = (data) => ({ exists: () => data != null, data: () => data });
 export function doc(_db, ...parts) { return { path: parts.join("/") }; }
 export async function getDoc(ref) { return snap(ref && fake.docs[ref.path]); }
-export async function getDocFromCache(ref) { return getDoc(ref); }
+export async function getDocFromCache(ref) {
+  if (ref && fake.cache && Object.prototype.hasOwnProperty.call(fake.cache, ref.path)) return snap(fake.cache[ref.path]);
+  return getDoc(ref);
+}
 export async function setDoc(ref, data) { if (ref) fake.docs[ref.path] = data; }
 export async function runTransaction(_db, update) {
+  if (fake.txCode) throw err(fake.txCode);
   const run = (fake.txTail || Promise.resolve()).then(async () => {
     let written = null;
     await update({

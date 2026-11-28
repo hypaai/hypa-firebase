@@ -72,5 +72,21 @@ namespace HypaStories.Tests
             Assert.AreEqual(ProfileSyncAction.None, StoryProfileSync.Adopt(Local(300), null));
             Assert.AreEqual(ProfileSyncAction.None, StoryProfileSync.Adopt(Local(300), new UserProfile { username = "ade" }), "an unusable copy is not filled from this device");
         }
+
+        [Test] public void ASignInBeforeStoriesOpens_IsStillASwitch()
+        {
+            // The character was saved under the anonymous account. Stories opens later, already on Google.
+            Assert.IsTrue(StoryProfileSync.SwitchedAccount("anon", "google", "google"));
+            Assert.IsTrue(StoryProfileSync.SwitchedAccount("anon", null, "google"));
+        }
+
+        [Test] public void AnAccountAlreadySignedIn_MakesTheNextChangeASwitch()
+        {
+            // Firebase had signed in before sync started, so the first change is not the first sign-in.
+            Assert.IsTrue(StoryProfileSync.SwitchedAccount("", "anon", "google"));
+            Assert.IsFalse(StoryProfileSync.SwitchedAccount("", null, "anon"), "the first sign-in still syncs normally");
+            Assert.IsFalse(StoryProfileSync.SwitchedAccount("anon", "anon", "anon"));
+            Assert.IsFalse(StoryProfileSync.SwitchedAccount("", null, ""));
+        }
     }
 }

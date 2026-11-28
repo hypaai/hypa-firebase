@@ -345,8 +345,15 @@ namespace HypaCore
         {
             if (!(HybridServices.Current.Auth is WebAuth auth)) return;
             _syncRow = Ui.Button("Sign in to sync", _menu, new Vector3(0, -0.17f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, SyncPressed);
-            auth.UidChanged += _ => ShowSyncStatus();
+            auth.UidChanged += OnSyncUid;
             ShowSyncStatus();
+        }
+
+        void OnSyncUid(string uid) => ShowSyncStatus();
+
+        void OnDestroy()
+        {
+            if (HybridServices.Current.Auth is WebAuth auth) auth.UidChanged -= OnSyncUid;
         }
 
         async void ShowSyncStatus()

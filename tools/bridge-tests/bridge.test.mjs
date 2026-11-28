@@ -557,6 +557,21 @@ describe("story results", () => {
     assert.equal(saved.gamePlays, 1);
   });
 
+  it("an offline save waits, then merges with the server copy", async () => {
+    fake.docs["users/player/stories/s"] = { storyId: "s", finished: true, bestGameScore: 80, gamePlays: 3, updatedAt: 5, lastLineId: "end" };
+    fake.cache["users/player/stories/s"] = { storyId: "s", finished: false, bestGameScore: 10, gamePlays: 1, updatedAt: 1 };
+    fake.txCode = "unavailable";
+    const c = await bridge();
+    await c("saveStory", { storyId: "s", finished: false, bestGameScore: 20, gamePlays: 1, updatedAt: 2 });
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 80, "the stale cache was not written over the server");
+    assert.equal(fake.docs["users/player/stories/s"].finished, true);
+    fake.txCode = null;
+    await c("saveStory", { storyId: "s", finished: false, bestGameScore: 20, gamePlays: 1, updatedAt: 3 });
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 80);
+    assert.equal(fake.docs["users/player/stories/s"].finished, true);
+    assert.equal(fake.docs["users/player/stories/s"].lastLineId, "end");
+  });
+
   it("two saves at once keep the higher score", async () => {
     const c = await bridge();
     await Promise.all([
