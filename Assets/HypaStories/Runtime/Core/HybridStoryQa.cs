@@ -14,7 +14,8 @@ namespace HypaStories
     public sealed class HybridStoryQa : IStoryQa
     {
         const int CloudMaxTokens = 30000, HypaMaxTokens = 1024;
-        public int DeadlineMs = 25000;
+        // Allow the cloud tiers and the Hypa fallback to finish within the player's overall deadline.
+        public int DeadlineMs = 40000;
         public int OnDeviceTimeoutMs = 6000;
         public string Mode => "hybrid";
 
@@ -119,8 +120,13 @@ namespace HypaStories
                         }
                         catch (OperationCanceledException) when (said == 0)
                         {
-                            Log(svc, route, lang, from, false, started);
-                            throw new TimeoutException($"no answer within {DeadlineMs / 1000} s ({route.Chip()})");
+                            ct.ThrowIfCancellationRequested();
+                            Debug.LogWarning($"Hypa Stories: no answer within {DeadlineMs / 1000} s ({route.Chip()}); using saved answers.");
+                            from ??= route.Route;
+                            route = new RouteDecision(Route.Offline, HybridRouter.SavedAnswers, "The answer took too long", 0);
+                            await Run(route, req, title, lang, ask, ctx, svc, Say, ct);
+                            Log(svc, route, lang, from, true, started);
+                            return;
                         }
                         catch (Exception e) when (said > 0)
                         {

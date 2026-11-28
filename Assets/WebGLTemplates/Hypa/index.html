@@ -45,10 +45,11 @@
     </script>
     <script src="Build/{{{ LOADER_FILENAME }}}"></script>
     <script>
-      // Firebase JS SDK bridge (Assets/Plugins/WebGL/HypaFirebase.jslib). Loads alongside the game and never delays it; if it
-      // fails (offline, blocked CDN) the game keeps playing on local data.
-      window.hypaFirebase = import("./firebase-bridge.js");
+      // Unity bundles the Firebase SDK into this module. Load it alongside the game.
+      window.hypaFirebase = import("./firebase-bridge.js?v=4");
       window.hypaFirebase.catch(function () { console.warn("Hypa: Firebase bridge did not load; playing on local data."); });
+      window.hypaNano = import("./nano-bridge.js?v=4");
+      window.hypaNano.catch(function () { console.warn("Hypa: on-device model bridge did not load."); });
       var canvas = document.querySelector("#unity-canvas");
       var loading = document.querySelector("#loading");
       var unityInstanceRef = null;
@@ -115,6 +116,8 @@
             "./",
             "./index.html",
             "./favicon.png",
+            "./firebase-bridge.js?v=4",
+            "./nano-bridge.js?v=4",
             "Build/{{{ LOADER_FILENAME }}}",
             "Build/{{{ FRAMEWORK_FILENAME }}}"
           ];
@@ -140,7 +143,7 @@
 
           function warmBuildCache() {
             if (!("caches" in window)) return;
-            caches.open("hypa-webgl-build-v2").then(function (cache) {
+            caches.open("hypa-webgl-build-v4").then(function (cache) {
               return Promise.all(buildUrlsToWarm.map(function (u) {
                 return cache.match(u).then(function (hit) {
                   if (hit) return;

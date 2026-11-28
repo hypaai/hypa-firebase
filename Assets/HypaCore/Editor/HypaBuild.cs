@@ -137,6 +137,38 @@ namespace HypaCore.EditorTools
         }
     }
 
+    sealed class BundleFirebaseForWeb : IPostprocessBuildWithReport
+    {
+        public int callbackOrder => 0;
+
+        public void OnPostprocessBuild(BuildReport report)
+        {
+            if (report.summary.platform != BuildTarget.WebGL) return;
+            var script = Path.GetFullPath("tools/web/build-firebase.mjs");
+            var output = Path.GetFullPath(report.summary.outputPath);
+            var start = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "node",
+                Arguments = $"\"{script}\" \"{output}\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true,
+            };
+            try
+            {
+                using var process = System.Diagnostics.Process.Start(start);
+                var error = process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode != 0)
+                    throw new BuildFailedException("Firebase web bundle failed. Run npm --prefix tools/web ci.\n" + error);
+            }
+            catch (System.ComponentModel.Win32Exception e)
+            {
+                throw new BuildFailedException("Firebase web bundle requires Node.js on PATH. " + e.Message);
+            }
+        }
+    }
+
     /// <summary>
     /// Flat builds: removes Meta XR components (camera rig, passthrough, hands) and Hypa's Quest components from the
     /// built copy of each scene. The plain camera stays; the app already seats it at eye height when nothing tracks it.

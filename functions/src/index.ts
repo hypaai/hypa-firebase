@@ -46,10 +46,11 @@ function getDeps(): Deps {
     hypa: new HypaHttpClient({
       baseUrl: emulator.hypaApiBase,
       apiKey: () => HYPA_API_KEY.value(),
+      defaultChatModel: emulator.hypaChatModel,
     }),
-    geminiTts: new VertexGeminiTtsClient({ region: REGION }),
-    geminiAsr: new VertexGeminiAsrClient({ region: REGION }),
-    geminiChat: new VertexGeminiChatClient({ region: REGION }),
+    geminiTts: emulator.useVertex ? new VertexGeminiTtsClient({ region: REGION }) : undefined,
+    geminiAsr: emulator.useVertex ? new VertexGeminiAsrClient({ region: REGION }) : undefined,
+    geminiChat: emulator.useVertex ? new VertexGeminiChatClient({ region: REGION }) : undefined,
     skipAppCheck: emulator.skipAppCheck,
     log: logger,
   });

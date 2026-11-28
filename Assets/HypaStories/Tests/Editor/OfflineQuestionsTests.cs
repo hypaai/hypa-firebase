@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using HypaCore;
+using HypaCore.Hybrid;
 using HypaCore.Offline;
 using NUnit.Framework;
 
@@ -257,6 +258,26 @@ namespace HypaStories.Tests
             Assert.IsFalse(webInput.IsVisible);
             Assert.AreEqual(AskState.Idle, ask.State);
             Assert.AreEqual(1, narration.ResumeCount);
+        }
+
+        [Test]
+        public async Task AskFlow_WhenCloudTranscriptionIsRejected_UsesOnDeviceTranscript()
+        {
+            var onDevice = new FakeDeviceSpeechRecognizer { Available = true, Transcript = "Why is the fire lit?" };
+            var online = new FailingOnlineListener(new HypaException(HypaErrorKind.Unauthorized, "Sign-in failed", 401));
+            var hybrid = new HybridListener(online, onDevice, () => true, clockMs: () => 1000.0);
+            var qa = new FakeQa("The fire keeps the village warm.");
+            var ask = new AskFlow(new FakeNarration(), new FakeSpeech(), hybrid, qa, new FakeAskView(),
+                () => StoryLanguages.Find("en"), _ => { }, () => 1000.0, _ => 0);
+
+            try
+            {
+                await ask.BeginAsync();
+                CollectionAssert.AreEqual(new[] { "en-US" }, onDevice.RequestedLocales);
+                Assert.AreEqual("Why is the fire lit?", qa.LastQuestion);
+                Assert.AreEqual(AskState.Idle, ask.State);
+            }
+            finally { NetworkStatus.MarkReachable(); }
         }
 
         // ---------- FakeWebQuestionInput lifecycle & static overrides ----------

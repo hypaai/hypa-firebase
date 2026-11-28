@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using HypaCore;
+using HypaCore.Hybrid;
 using HypaCore.Offline;
 using UnityEngine;
 
@@ -202,8 +203,7 @@ namespace HypaStories
                 ListenResult r;
                 try
                 {
-                    s.Rec = _listener.Listen(_language(), _view.SetLevel);
-                    r = await await Task.WhenAny(s.Rec.Result, typed.Task);
+                    r = await Listen(s, typed);
                 }
                 catch (OperationCanceledException) { return; }
                 catch (Exception e)
@@ -212,9 +212,11 @@ namespace HypaStories
                     // Never hang on "Listening...": surface a clear prompt and show WebGL text input if supported,
                     // while suggested question chips remain clickable.
                     if (s.Cancelled) return;
+                    var failure = e is HypaException hypa ? hypa.Kind.ToString() : e.GetType().Name;
+                    Debug.LogWarning("Hypa Stories: speech recognition failed (" + failure + ").");
                     _view.SetLevel(0f);
                     _view.SetState(State, UnavailableMessage(e));
-                    var webInput = WebQuestionInput.Current;
+                    var webInput = (_listener as HybridListener)?.WebInput ?? WebQuestionInput.Current;
                     if (webInput != null && webInput.Supported)
                         webInput.Show("Ask a question…", SubmitText);
                     r = await typed.Task;
@@ -234,9 +236,35 @@ namespace HypaStories
             }
         }
 
+        async Task<ListenResult> Listen(Session s, TaskCompletionSource<ListenResult> typed)
+        {
+            var language = _language();
+            try
+            {
+                s.Rec = _listener.Listen(language, _view.SetLevel);
+                return await await Task.WhenAny(s.Rec.Result, typed.Task);
+            }
+            catch (HypaException e) when (_listener is HybridListener hybrid && !s.Cancelled
+                && e.Kind != HypaErrorKind.BadRequest)
+            {
+                Debug.LogWarning("Hypa Stories: cloud speech recognition failed (" + e.Kind + ").");
+                if (NetworkStatus.IsNetworkError(e) || e.Kind == HypaErrorKind.Unauthorized)
+                    NetworkStatus.MarkUnreachable();
+                s.Rec?.Cancel();
+                s.Rec = hybrid.ListenOnDevice(language, _view.SetLevel);
+                if (s.Rec == null) throw;
+                if (!s.Rec.Result.IsCompleted)
+                    _view.SetState(State, "Try saying your question again. Listening on this device.");
+                return await await Task.WhenAny(s.Rec.Result, typed.Task);
+            }
+        }
+
         static string UnavailableMessage(Exception e)
         {
             if (e is HypaException h && h.Kind == HypaErrorKind.MissingConfiguration) return "Speech is not configured: pick a question";
+            if (e is HypaException service && service.Kind is HypaErrorKind.Unauthorized or HypaErrorKind.Offline
+                or HypaErrorKind.Timeout or HypaErrorKind.Unavailable or HypaErrorKind.Server)
+                return "Speech service unavailable: pick a question";
             if (e is HypaException) return "Couldn't hear that: pick a question";
             if (e is DeviceSpeechLocaleUnavailableException) return "Voice unavailable for this language: pick a question";
             return "Microphone unavailable: pick a question";

@@ -325,12 +325,14 @@ namespace HypaStories.Tests
             Assert.AreNotEqual(StoryLanguages.Lines("en").BackOnline, said.Last().text, "online: no 'back online' line");
         }
 
-        [Test] public void NothingWithinTheDeadline_CountsAsOffline()
+        [Test] public void NothingWithinTheDeadline_UsesSavedAnswers()
         {
             _proxy.Hang = true; _device.Available = false;
             var qa = Qa(); qa.DeadlineMs = 50;
-            Assert.Throws<TimeoutException>(() => Run(qa, Ask("en")));
-            Assert.IsFalse(_log.Events.Single().ok);
+            var (said, route) = Run(qa, Ask("en"));
+            Assert.IsNotEmpty(said);
+            Assert.AreEqual(HybridRouter.SavedAnswers, route.Model);
+            Assert.IsTrue(_log.Events.Single().ok);
         }
 
         [Test] public void OptingOut_LogsNothing()

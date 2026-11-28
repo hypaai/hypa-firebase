@@ -64,7 +64,7 @@ export const ROOMS_MAX_AGE_MS = 2 * 60 * 60_000;
 
 /**
  * These development overrides are read from the local emulator environment (functions/.env.local);
- * when deployed, FUNCTIONS_EMULATOR is unset so both settings are forced back to safe values.
+ * when deployed, FUNCTIONS_EMULATOR is unset and these overrides are ignored.
  */
 export function emulatorSettings(env: Record<string, string | undefined> = process.env) {
   const emulated = env.FUNCTIONS_EMULATOR === "true";
@@ -74,5 +74,7 @@ export function emulatorSettings(env: Record<string, string | undefined> = proce
     skipAppCheck: emulated && env.HYPA_SKIP_APP_CHECK === "true",
     /** HYPA_API_BASE=http://127.0.0.1:9911: call a fake Hypa. Deployed, the key can only go to the real API. */
     hypaApiBase: (emulated && env.HYPA_API_BASE) || DEFAULT_HYPA_API_BASE,
+    hypaChatModel: emulated ? env.HYPA_EMULATOR_CHAT_MODEL?.trim() || undefined : undefined,
+    useVertex: !emulated || !env.GCLOUD_PROJECT?.startsWith("demo-"),
   };
 }

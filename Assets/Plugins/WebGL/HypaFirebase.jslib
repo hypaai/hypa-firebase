@@ -17,10 +17,11 @@ mergeInto(LibraryManager.library, {
       emit: function (value) { if (HypaBridge.aborts[id]) HypaBridge.send({ id: id, kind: "chunk", value: value }); },
       event: function (name, value) { HypaBridge.send({ id: 0, kind: "event", name: name, value: value }); },
     };
-    // window.hypaFirebase is the import() of firebase-bridge.js started by index.html; it rejects if the SDK failed to load.
-    Promise.resolve(window.hypaFirebase)
+    var onDevice = method === "nanoStatus" || method === "nanoDownload" ||
+      ((method === "generate" || method === "stream") && args && args.side === "device");
+    Promise.resolve(onDevice ? window.hypaNano : window.hypaFirebase)
       .then(function (bridge) {
-        if (!bridge) throw { code: "bridge", message: "The Firebase bridge is not on this page." };
+        if (!bridge) throw { code: "bridge", message: onDevice ? "The on-device model bridge is not on this page." : "The Firebase bridge is not on this page." };
         return bridge.call(method, args, ctx);
       })
       .then(function (value) {

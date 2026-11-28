@@ -20,6 +20,7 @@ for c in \
   if [ -z "$unity" ] && [ -x "$c" ]; then unity=$c; fi
 done
 [ -n "$unity" ] || { echo "Unity $ver not found; set UNITY=/path/to/Unity" >&2; exit 1; }
+if [ "$target" = web ]; then npm --prefix tools/web ci; fi
 mkdir -p Logs
 log="Logs/build-$target.log"
 : > "$log" # A previous successful build must not mask a failure on this run.

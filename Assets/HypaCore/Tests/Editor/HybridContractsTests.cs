@@ -139,7 +139,7 @@ namespace HypaCore.Tests
         [Test] public void ProxyBodies_UseTheContractFieldNames()
         {
             var chat = JObject.FromObject(new ChatRequest { messages = new[] { new ChatMessage { role = "system", content = "s" }, new ChatMessage { role = "user", content = "hi" } }, model = "auto", maxTokens = 256 });
-            CollectionAssert.AreEquivalent(new[] { "messages", "model", "maxTokens" }, chat.Properties().Select(p => p.Name));
+            CollectionAssert.AreEquivalent(new[] { "messages", "language", "model", "maxTokens" }, chat.Properties().Select(p => p.Name));
             Assert.AreEqual("hi", (string)chat["messages"][1]["content"]);
             var noLimit = JObject.FromObject(new ChatRequest { messages = new ChatMessage[0] });
             Assert.AreEqual(JTokenType.Null, noLimit["maxTokens"].Type, "0 would be rejected by the proxy");

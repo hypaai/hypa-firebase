@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using HypaCore;
+using HypaCore.Hybrid;
 using UnityEngine;
 
 namespace HypaStories
@@ -93,11 +94,17 @@ namespace HypaStories
             Story = story;
             Language = language;
             _voice.Voices = story.VoicesFor;
-            _voice.NewSession();
+            ResetVoiceRouting();
             Director = new StoryDirector(story.Timeline);
             Live = Running = Paused = Asking = Ended = false;
             T = _lastT = 0f;
             CaptionIndex = -1;
+        }
+
+        void ResetVoiceRouting()
+        {
+            _voice.NewSession();
+            NetworkStatus.MarkReachable();
         }
 
         /// <summary>Fetch the opening and warm the narration and question clips in the loaded story's voice.</summary>
@@ -219,7 +226,13 @@ namespace HypaStories
         public void TogglePause()
         {
             if (Asking || !Running) return;
-            if (Ended) { Paused = false; Seek(0f); return; }
+            if (Ended)
+            {
+                ResetVoiceRouting();
+                Paused = false;
+                Seek(0f);
+                return;
+            }
             if (!Paused) Pause();
             else
             {

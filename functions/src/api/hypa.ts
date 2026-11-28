@@ -100,6 +100,7 @@ export class HypaHttpClient implements HypaApi {
     private readonly opts: {
       baseUrl: string;
       apiKey: () => string;
+      defaultChatModel?: string;
       fetchImpl?: typeof fetch;
     },
   ) {}
@@ -239,7 +240,8 @@ export class HypaHttpClient implements HypaApi {
   async chat(i: Parameters<HypaApi["chat"]>[0]) {
     const model = modelOrAuto(i.model);
     const totalBudgetMs = CHAT_TIER_TIMEOUT_MS.hypa;
-    if (model !== "auto") return this.chatWithModel(i, model, AbortSignal.timeout(totalBudgetMs));
+    const selected = model === "auto" ? this.opts.defaultChatModel : model;
+    if (selected) return this.chatWithModel(i, selected, AbortSignal.timeout(totalBudgetMs));
 
     const deadlineAt = Date.now() + totalBudgetMs;
     let failure: ProxyError | undefined;

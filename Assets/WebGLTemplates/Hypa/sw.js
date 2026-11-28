@@ -1,19 +1,21 @@
 /* Hypa Stories WebGL Service Worker (G12: Offline mode)
  *
  * Cache buckets:
- *   - hypa-webgl-build-v1: WebGL shell and build artifacts (cleared on build-cache version bump)
+ *   - hypa-webgl-build-*: WebGL shell and build artifacts (cleared on build-cache version bump)
  *   - hypa-offline-audio-v1: Downloaded story audio (preserved across WebGL build updates)
  */
 
 const BUILD_CACHE_PREFIX = "hypa-webgl-build-";
-const BUILD_CACHE_VERSION = "v2";
+const BUILD_CACHE_VERSION = "v4";
 const BUILD_CACHE_NAME = BUILD_CACHE_PREFIX + BUILD_CACHE_VERSION;
 const AUDIO_CACHE_NAME = "hypa-offline-audio-v1";
 
 const SHELL_PRECACHE_URLS = [
   "./",
   "./index.html",
-  "./favicon.png"
+  "./favicon.png",
+  "./firebase-bridge.js?v=4",
+  "./nano-bridge.js?v=4"
 ];
 
 const EXCLUDED_API_HOSTS = [
@@ -129,7 +131,7 @@ self.addEventListener("install", (event) => {
         SHELL_PRECACHE_URLS.map((url) =>
           fetch(url, { cache: "no-cache" }).then((response) => {
             if (isCacheableResponse(response)) {
-              return cache.put(url, response);
+              return normalizeForCache(response).then((clean) => cache.put(url, clean));
             }
           })
         )

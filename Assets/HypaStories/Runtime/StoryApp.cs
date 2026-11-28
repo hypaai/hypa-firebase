@@ -190,9 +190,11 @@ namespace HypaStories
             // stream-until-Done mode gave only silence there
             _tryFlow.LiveText = false;
             _try = new TryHypaView(_player.Body, _tryFlow, CloseTry);
-            _hybridListener = new HybridListener(_mic, DeviceSpeechRecognizer.Current, () => NetworkMonitor.Current.IsOnline, WebQuestionInput.Current);
-            _answerSpeech = new OfflineAnswerSpeech(_voice, DeviceTts.Current, () => !NetworkMonitor.Current.IsOnline, _player.SetDeviceVoice);
-            var qa = new HybridStoryQa();
+            bool CanReachCloud() => NetworkMonitor.Current.IsOnline && NetworkStatus.Online && !(HybridServices.Current.Auth is FakeAuth);
+            _voice.IsOnlineOverride = CanReachCloud;
+            _hybridListener = new HybridListener(_mic, DeviceSpeechRecognizer.Current, CanReachCloud, WebQuestionInput.Current);
+            _answerSpeech = new OfflineAnswerSpeech(_voice, DeviceTts.Current, () => !CanReachCloud(), _player.SetDeviceVoice);
+            var qa = new HybridStoryQa(online: CanReachCloud);
             qa.Routed += r => Debug.Log($"Hypa Stories answered: {r.Chip()} ({r.Reason})");
             qa.Notice += text => { if (_ask.State == AskState.Thinking) _player.SetState(AskState.Thinking, text); };
             _ask = new AskFlow(_story, _answerSpeech, _hybridListener, qa, _player, () => _story.Language, OnAsking);
