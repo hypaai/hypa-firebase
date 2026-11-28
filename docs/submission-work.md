@@ -72,10 +72,11 @@ A profile card for Stories with a realistic character the player shapes. Code in
 - `firebase.json`: `functions` block, `/hypa/**` Hosting rewrite, Functions emulator, Hosting emulator on 5002.
 - `docs/hypa-proxy.md`: contract, limits, secrets, runbook.
 
-- Follow-up: aligned the four proxy routes with G01, moved the VR chat fallback order into the proxy and supported explicit model selection on all four routes, fixed quota refunds and room expiration, and wired the Unity calls and editor sign-in to the local proxy. The Unity WebGL build uses Brotli to match the Hosting headers.
+- Follow-up: aligned the four proxy routes with G01, moved the VR chat fallback order into the proxy and supported explicit model selection on all four routes, fixed quota refunds and room expiration, and wired the Unity calls and editor sign-in to the local proxy. The Unity WebGL build is uncompressed with hashed file names (Nov 28): Firebase Hosting did not send `Content-Encoding: br` for the Brotli files, so the page could not start, and it compresses uncompressed files itself. Hashed names and `no-cache` on the page, `firebase-bridge.js` and `StreamingAssets` stop a browser mixing an old cached build with a new one.
 - TTS now returns a signed URL by default and requests inline audio in WebGL. ASR checks the decoded duration for compressed and uncompressed recordings. Hypa balance errors include a retry delay.
 - WebGL TTS, ASR, and story chat resume on Unity's main thread after the proxy responds, so response parsing can continue on a build without managed worker threads.
 - Added the Quest App Check HTTPS exchange and tests with simulated Meta responses. Quest client integration and the physical headset check remain pending.
+- `.github/workflows/deploy-web.yml`: every push to main builds WebGL and deploys it to Hosting on `hypa-firebase` (live channel). The web Firebase config comes from the `HYPA_CLIENT_CONFIG_LOCAL` secret and is checked to be for `hypa-firebase`. Functions, rules and Remote Config are still deployed by hand.
 
 ## G08 (HYP-203): progress sync, logic only
 
@@ -150,7 +151,7 @@ An open voice conversation with the old woman in the hut. Code in `Assets/HypaSt
 - **Persona:** `Assets/HypaStories/Resources/Characters/elder/persona.json` (who she is, what she knows, how she talks, the stories she can send you to, her fixed lines in all eight languages). `PersonaPrompt` adds her four things from their own `story.json`. The non-European lines are machine-written and need a native speaker's check.
 - **Actions** (`TalkActions`; Live function calls, Hypa a JSON `action` in the reply, read by `TalkReply`): `show_item` lights the card and she points to it; `tell_item_story` plays the item's story and the conversation waits; `teach_word` saves the word through `UserDataSync` and she says it slowly; `suggest_story` shows **Walk to the fire**, which takes you to the campfire and starts that story (`StoryApp.GoToStory`).
 - **Echo:** Android records from `VOICE_COMMUNICATION` with the platform echo canceller (`HypaVoice.androidlib`, `HypaVoiceMic.java`); iOS switches the audio session to voice chat (`Plugins/iOS/HypaVoiceSession.mm`); the browser has echo cancellation on. On Quest the barge-in threshold is 4× her echo level instead of 2.5×. Her voice counts as hers for 600 ms after it stops (the room's echo, the gap between her sentences), so it never starts a turn. Where the microphone has no echo canceller (`MicStream.EchoCancelled` false: the editor, a desktop), nothing heard while she speaks counts and she can't be talked over, so she never answers her own words.
-- **Her voice:** a woman's. Hypa's Auto voice for English is OpenAI `alloy`, a man's, so `persona.json` names her voices (`voices`, as a story's): English OpenAI `sage`, then `coral`. Her remarks and her things' stories use them too. Live uses `live_voice` (`Gacrux`) and, if that is refused, `Aoede`, never the model's default (Puck, a man's).
+- **Her voice:** a woman's. The persona's words never reach the speech request, and Hypa's Auto speaks English in OpenAI `alloy`, a man's voice, so `persona.json` names her voices (`voices`, as a story's), each with the model Hypa itself used for it (editor run, Nov 27): English OpenAI `gpt-4o-mini-tts` `sage` (then `coral`); French, Spanish, Kiswahili Google `gemini-2.5-pro-tts` `Achernar`; Yorùbá and Pidgin Hypa Orpheus `hypa-orpheus-3b-tts-vc-flt` `Eniola`, Hausa `Juliet`, Igbo `Amarachi`; then Auto. A name without its model fails: `Gacrux` is not on Hypa in any of these languages, and the Orpheus names match more than one model. Her remarks and her things' stories use them too. A voice Hypa refuses (`bad_request`, or `upstream` with reason `tool_error`, now `HypaErrorKind.ToolError`) is skipped for the rest of the run. Every line logs its voice and time (`tts <language> named|auto … ms`). Live uses `live_voice` (`Gacrux`) and, if that is refused, `Aoede`, never the model's default (Puck, a man's).
 - **Transcript bubbles** for both sides on the panel, and the route chip ("Cloud · Gemini Live", "Hypa · Yorùbá").
 - **Things handled:** offline, she says (from her voice's cache, fetched while online) that she needs the connection, and the items' stories still play; no microphone, the panel says she can't hear you (the mic is tried again every 1.5 s while it is being allowed); the cap (`talk_max_seconds`, 300 s) ends with her goodbye.
 - Remote Config: `live_model` now has a default, plus `live_voice` and `talk_max_seconds` (`docs/contracts.md`, section 5).
@@ -162,8 +163,9 @@ An open voice conversation with the old woman in the hut. Code in `Assets/HypaSt
   - Saved words go to `FakeUserDataStore`, since G08's Firestore store does not exist yet.
   - The offline clip is cached in memory only, so it is there only if she was heard online this session.
   - Her pointing gesture has not been seen in the headset.
-  - Pidgin: Auto speaks it with Hypa Orpheus `Prince`, a man's voice, and no woman's Pidgin voice is named yet.
-  - First editor run (Nov 27): Live was refused with "Firebase App Check token is invalid" (from the editor's debug token), so it fell back to Hypa. Not resolved.
+  - Pidgin `Eniola` on Orpheus is not yet heard (Hypa has her for Pidgin, on more than one model); if refused, Auto speaks Pidgin in `Prince`, a man's voice.
+  - Her voice is slow: 5-10 s a line on Nov 27 (Achernar up to 18 s), and a Hausa line timed out. Whether Hypa accepts `sage` for those languages, and each Orpheus voice by name, has not been checked with a real call.
+- Editor check (Nov 28): Live connects in the editor through `RestLiveModel` with a registered App Check debug token (setup in 0.9 s, her voice 2.3 s after a text question). The Nov 27 "Firebase App Check token is invalid" came from the project's Gemini API credits running out: the first connect was refused for that, and the retry without tokens hid it. `RestLiveModel` now reports the first error when the retry fails too.
 
 ## G09 (HYP-204): Story Circle, contract and rules first
 
@@ -201,3 +203,18 @@ After a story with a game, the two players in a Story Circle race at it, each on
 - Fix to G09: `RestRoomSync` read `game` updates wrongly when only one player's entry changed.
 - Tests: `GameRaceTests` (count, live scores, winner and ties, leaving, forfeit, rematch, old rounds, scores).
 - Not yet run on a device.
+
+## Hypa Stories updates from the Quest app, on every platform
+
+The updates listed in `docs/pre-existing-work.md` were merged three ways onto this project's own changes (the Firebase proxy, the
+hybrid router, Story Circle, the old woman), keeping both. New here:
+
+- The spirit-boxing game plays on phones, tablets and the web, not only with tracked hands: hold the left or right half of the
+  screen to guard, the bottom third to duck, and tap the glowing face to punch (a tap on the wrong head counts against you, as a wrong
+  punch does). Keys: A/D or arrows, S or down, J, L or Space. The on-screen instruction (`flat`) is in all eight languages, translated
+  through this project's `/hypa/translate` (native-speaker review pending, as for the rest of Joromi).
+- In a Story Circle, a story's own game stays hidden (the host's Play together is the game there), and asking again mid-answer is
+  only for a player on their own, so two players' questions never overlap.
+- `AskFlow.Logged` stays (the Quest app removed it for its store build; this project's logs use it).
+- Tests: Unity EditMode 659/659 pass locally (6000.6.8f1). Not yet played on a device.
+- `deploy-web.yml` fetches the storyteller and the camp's recorded sounds (licensed, kept out of Git) from a private hypa-firebase bucket, `gs://hypa-firebase-restricted-media`, before it builds; only the deploy service account can read it.

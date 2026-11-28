@@ -40,7 +40,52 @@
     ],
     "headers": [
       {
+        "regex": "^[/\\\\]?$",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "regex": "^[/\\\\]index\\.html$",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
         "regex": "^[/\\\\]sw\\.js$",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "regex": "^[/\\\\]circle([/\\\\].*)?$",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "regex": "^[/\\\\](firebase|nano)-bridge\\.js$",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "regex": "^[/\\\\]StreamingAssets[/\\\\].*$",
         "headers": [
           {
             "key": "Cache-Control",
