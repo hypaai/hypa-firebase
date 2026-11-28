@@ -39,12 +39,14 @@ The web build on localhost uses the Firebase emulators by itself (add `?firebase
 
 ```sh
 tools/build.sh web                                  # Builds/Web
-npx --prefix firebase/tests firebase emulators:start --only auth,database,firestore,hosting --project demo-hypa
+npx --prefix firebase/tests firebase emulators:start --only auth,database,firestore,functions,hosting --project demo-hypa
 ```
 
 Open `http://localhost:5002` in a normal Chrome window and in an incognito window (two accounts). Create in one, join in the other with
 the code or with `http://localhost:5002/circle/ABCDE`. The emulator UI at `http://localhost:4000` shows `rooms/…` live. Speech and
-answers need the Hypa proxy (`functions/`, see `docs/hypa-proxy.md`); without it lines play silently but stay in step.
+answers need the Hypa proxy (`functions/`, see `docs/hypa-proxy.md`): a page on this machine or the local network calls the proxy
+on its own origin (Hosting rewrites `/hypa/**` to the Functions emulator, which reads the dev key from `functions/.secret.local`),
+never the live one, which refuses local pages (CORS). Without `functions` lines play silently but stay in step.
 
 ### Real phones on the same Wi-Fi, no cloud
 
@@ -52,7 +54,7 @@ For phones, tablets and the Quest browser on the same Wi-Fi (or hotspot) as the 
 
 ```sh
 HYPA_WEB_LAN=1 tools/build.sh web       # decompression in the page: phones get Brotli only over https
-npx --prefix firebase/tests firebase emulators:start --config firebase.lan.json --only auth,database,firestore,hosting --project demo-hypa
+npx --prefix firebase/tests firebase emulators:start --config firebase.lan.json --only auth,database,firestore,functions,hosting --project demo-hypa
 ipconfig getifaddr en0                  # the Mac's Wi-Fi address, e.g. 172.20.10.6
 ```
 

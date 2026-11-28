@@ -392,5 +392,20 @@ namespace HypaFirebase.Tests
             Assert.IsFalse(_room.IsHost);
             Assert.AreEqual("circle-player-1", _room.Uid);
         }
+            [Test] public void TheHost_PicksAnotherStory_ForTheRoom()
+        {
+            var code = Run(_room.CreateAsync("s1", "yo", Ada));
+            Run(_room.SetStoryAsync("drum", "en"));
+            Assert.AreEqual("drum", (string)_db.At($"rooms/{code}/storyId"));
+            Assert.AreEqual("en", (string)_db.At($"rooms/{code}/language"));
+        }
+
+        [Test] public void AGuest_CannotPickTheStory()
+        {
+            SeedRoom("HJKLM", "friend", null, "friend");
+            Run(_room.JoinAsync("HJKLM", Ada));
+            Assert.AreEqual(RoomError.NotHost, Assert.Throws<RoomException>(() => Run(_room.SetStoryAsync("drum", "en"))).Error);
+            Assert.AreEqual("s1", (string)_db.At("rooms/HJKLM/storyId"));
+        }
     }
 }

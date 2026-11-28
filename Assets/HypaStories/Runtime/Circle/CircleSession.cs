@@ -166,6 +166,7 @@ namespace HypaStories
             _wasHost = _room.IsHost;
             story.Following = !_wasHost;
             _hostCatchUp = _wasHost;
+            _appliedLine = -1; _appliedStart = long.MinValue; // a new story: the last line applied belonged to the old one
             if (_wasHost) CatchUpAsHost(); else ApplyClock();
         }
 
@@ -247,6 +248,28 @@ namespace HypaStories
             _clock = c;
             if (!_room.IsHost) ApplyClock();
             else CatchUpAsHost();
+        }
+
+        /// <summary>
+        /// Host only: back to the story list without leaving the circle. The room goes to its lobby with the clock paused at the
+        /// first line, so the guest's story stops too and nothing of the old story's clock carries into the next one.
+        /// </summary>
+        public async Task ReturnToListAsync()
+        {
+            DetachStory();
+            if (_room.Code == null || !_room.IsHost) return;
+            var c = new RoomClock { lineIndex = 0, startedAtServerMs = _room.ServerTimeMs, paused = true };
+            _clock = c;
+            await _room.SetClockAsync(c);
+            await _room.SetStateAsync(RoomStates.Lobby);
+        }
+
+        /// <summary>Host only: the next story the circle tells (the guest's app loads it), before the host starts it.</summary>
+        public async Task ChangeStoryAsync(string storyId, string language)
+        {
+            if (_room.Code == null || !_room.IsHost) return;
+            await _room.SetStoryAsync(storyId, language);
+            Info = new RoomInfo { host = Info?.host ?? Uid, storyId = storyId, language = language, state = Info?.state ?? RoomStates.Lobby, createdAt = Info?.createdAt ?? 0 };
         }
 
         /// <summary>

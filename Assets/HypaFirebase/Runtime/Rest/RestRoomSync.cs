@@ -232,7 +232,7 @@ namespace HypaFirebase.Rest
             if (Code == null) return;
             var uid = Uid;
             var wasHost = IsHost;
-            var nobodyElse = RoomHandover.NextHost(_players, uid) == null;
+            var nobodyElse = !RoomLeave.OthersSeated(_players, uid); // a friend offline for a moment can still come back
             var path = Room();
             Stop();
             try
@@ -273,6 +273,15 @@ namespace HypaFirebase.Rest
             if (!RoomStates.Valid(state)) throw new ArgumentException("Unknown room state " + state + ".");
             _info.state = state;
             return _db.SetAsync(Room("state"), new JValue(state).ToString(Newtonsoft.Json.Formatting.None), None);
+        }
+
+        public async Task SetStoryAsync(string storyId, string language)
+        {
+            RequireHost();
+            _info.storyId = storyId ?? "";
+            _info.language = language ?? "";
+            await _db.SetAsync(Room("storyId"), new JValue(_info.storyId).ToString(Newtonsoft.Json.Formatting.None), None);
+            await _db.SetAsync(Room("language"), new JValue(_info.language).ToString(Newtonsoft.Json.Formatting.None), None);
         }
 
         public Task SetClockAsync(RoomClock clock)
@@ -347,7 +356,7 @@ namespace HypaFirebase.Rest
             _trees.Clear(); _poseSeen.Clear(); _gameSeen.Clear();
             _answersPrimed = false; _nextAnswer = 0; _lastPlayersKey = null;
             var ct = _cts.Token;
-            foreach (var child in new[] { "host", "state", "clock", "players", "poses", "answers", "game" })
+            foreach (var child in new[] { "host", "state", "storyId", "language", "clock", "players", "poses", "answers", "game" })
             {
                 _trees[child] = new RtdbTree();
                 _ = StreamAsync(child, ct);
@@ -441,6 +450,13 @@ namespace HypaFirebase.Rest
                     if (state == null || state == _info.state) return;
                     _info.state = state;
                     RoomChanged?.Invoke(Copy(_info));
+                    break;
+                case "storyId":
+                case "language":
+                    var value = tree.Root?.Type == JTokenType.String ? (string)tree.Root : null;
+                    if (value == null || value == (child == "storyId" ? _info.storyId : _info.language)) return;
+                    if (child == "storyId") _info.storyId = value; else _info.language = value;
+                    RoomChanged?.Invoke(Copy(_info)); // the host picked another story
                     break;
                 case "clock":
                     if (!(tree.Root is JObject c)) return;

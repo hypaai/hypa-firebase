@@ -106,7 +106,7 @@ namespace HypaCore.Hybrid.Web
         public async Task LeaveAsync()
         {
             if (Code == null) return;
-            var close = IsHost && RoomHandover.NextHost(_players, Uid) == null; // nobody to take the room
+            var close = IsHost && !RoomLeave.OthersSeated(_players, Uid); // nobody else holds a seat, even offline
             Code = null;
             ForgetRoom();
             try { await WebBridge.CallAsync("roomLeave", new JObject { ["closeRoom"] = close }); }
@@ -119,6 +119,12 @@ namespace HypaCore.Hybrid.Web
             RequireHost();
             if (!RoomStates.Valid(state)) throw new ArgumentException("Unknown room state " + state + ".");
             return WebBridge.CallAsync("roomSetState", new JObject { ["state"] = state });
+        }
+
+        public Task SetStoryAsync(string storyId, string language)
+        {
+            RequireHost();
+            return WebBridge.CallAsync("roomSetStory", new JObject { ["storyId"] = storyId ?? "", ["language"] = language ?? "" });
         }
 
         public Task SetClockAsync(RoomClock clock)
@@ -242,6 +248,14 @@ namespace HypaCore.Hybrid.Web
                     if (state == null || state == _info.state) return;
                     _info.state = state;
                     RoomChanged?.Invoke(Copy(_info));
+                    break;
+                case "roomStory":
+                case "roomLanguage":
+                    var text = (string)value;
+                    if (text == null) return;
+                    if (name == "roomStory") { if (text == _info.storyId) return; _info.storyId = text; }
+                    else { if (text == _info.language) return; _info.language = text; }
+                    RoomChanged?.Invoke(Copy(_info)); // the host picked another story
                     break;
                 case "roomClock":
                     if (!(value is JObject c)) return;

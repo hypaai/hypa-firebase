@@ -353,6 +353,51 @@ namespace HypaCore.Tests
             Assert.AreEqual(0, raised);
             Assert.AreEqual(0, Count("roomTakeOver"));
         }
+
+        // ---------- the host picks the story; leaving keeps the room for a friend who is away ----------
+
+        void HostWithFriend(bool friendOnline)
+        {
+            _js = (m, a) => m == "roomCreate" ? (Created("ZXCVB", Identity("fake-uid", "fake-uid", "anonymous", false)), null) : (null, null);
+            Run(_room.CreateAsync("s1", "yo", Ada));
+            Event("roomPlayers", Seated(("fake-uid", 0, true), ("friend", 1, friendOnline)));
+        }
+
+        [Test] public void Leaving_AsHost_WhileTheFriendIsReloading_KeepsTheRoom()
+        {
+            HostWithFriend(friendOnline: false);
+            Run(_room.LeaveAsync());
+            Assert.AreEqual(false, (bool)_calls.Last(c => c.method == "roomLeave").args["closeRoom"], "the friend can come back and take it");
+        }
+
+        [Test] public void SetStory_AsHost_TellsTheBridge()
+        {
+            HostWithFriend(friendOnline: true);
+            Run(_room.SetStoryAsync("drum", "en"));
+            var call = _calls.Last(c => c.method == "roomSetStory");
+            Assert.AreEqual("drum", (string)call.args["storyId"]);
+            Assert.AreEqual("en", (string)call.args["language"]);
+        }
+
+        [Test] public void SetStory_AsAGuest_IsRefused()
+        {
+            JoinWithFriend();
+            Assert.AreEqual(RoomError.NotHost, Assert.Throws<RoomException>(() => Run(_room.SetStoryAsync("drum", "en"))).Error);
+            Assert.AreEqual(0, Count("roomSetStory"));
+        }
+
+        [Test] public void TheHostsNewStory_ReachesTheGuest()
+        {
+            JoinWithFriend();
+            var seen = new List<RoomInfo>();
+            _room.RoomChanged += seen.Add;
+            Event("roomStory", "drum");
+            Event("roomLanguage", "en");
+            Event("roomStory", "drum"); // the same again: no news
+            Assert.AreEqual(2, seen.Count);
+            Assert.AreEqual("drum", seen[1].storyId);
+            Assert.AreEqual("en", seen[1].language);
+        }
     }
 
     /// <summary>The contract types for who is in a room.</summary>

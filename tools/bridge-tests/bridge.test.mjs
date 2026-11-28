@@ -456,3 +456,42 @@ describe("leaving and coming back", () => {
     assert.equal(r.info.host, "friend");
   });
 });
+
+describe("the host picks the next story", () => {
+  it("roomSetStory writes the room's story and language, trimmed to the rules' limits", async () => {
+    const c = await bridge();
+    const { code } = await create(c);
+    await c("roomSetStory", { storyId: "seven-hot-stones", language: "en" });
+    assert.equal(read(`rooms/${code}/storyId`), "seven-hot-stones");
+    assert.equal(read(`rooms/${code}/language`), "en");
+    await c("roomSetStory", { storyId: "x".repeat(80), language: "y".repeat(20) });
+    assert.equal(read(`rooms/${code}/storyId`).length, 64);
+    assert.equal(read(`rooms/${code}/language`).length, 16);
+  });
+
+  it("outside a room it is refused", async () => {
+    const c = await bridge();
+    await rejects(c("roomSetStory", { storyId: "s2", language: "en" }), "not_in_room");
+  });
+
+  it("a guest listens to the room's story and language, so the host's pick reaches them", async () => {
+    seedRoom();
+    const c = await bridge();
+    await join(c);
+    const paths = fake.listeners.map((l) => l.path);
+    assert.ok(paths.includes("rooms/HJKLM/storyId"));
+    assert.ok(paths.includes("rooms/HJKLM/language"));
+    const l = fake.listeners.find((x) => x.path === "rooms/HJKLM/storyId");
+    l.fn({ val: () => "seven-hot-stones" });
+    assert.deepEqual(events.at(-1), ["roomStory", "seven-hot-stones"]);
+  });
+
+  it("a circle identity's pick goes through its own connection", async () => {
+    fake.mainToken = "dead";
+    const c = await bridge();
+    await create(c);
+    fake.writes = [];
+    await c("roomSetStory", { storyId: "s2", language: "en" });
+    assert.ok(fake.writes.length === 2 && fake.writes.every(([app]) => app === "hypa-circle-player"));
+  });
+});

@@ -466,4 +466,210 @@ namespace HypaStories.Tests
             UnityEngine.Object.DestroyImmediate(b.gameObject);
         }
     }
+
+    /// <summary>The offer survives a reload: it is kept on the device while you are in a circle and offered again at launch.</summary>
+    public class CircleRejoinAfterReloadTests
+    {
+        const long Now = 10_000_000;
+        string _saved = "untouched";
+        CircleRejoin New() => new CircleRejoin(s => _saved = s);
+        static Dictionary<string, RoomPlayer> WithFriend() => new Dictionary<string, RoomPlayer>
+        {
+            ["me"] = new RoomPlayer { online = true }, ["friend"] = new RoomPlayer { online = true },
+        };
+
+        [Test] public void BeingInACircle_IsKept_AndAReloadOffersItBack()
+        {
+            New().Remember("bcdfg", Now - 60_000, Now);
+            Assert.AreEqual("BCDFG|" + (Now - 60_000 + RoomCode.LifetimeMs), _saved);
+            var afterReload = New();
+            Assert.IsTrue(afterReload.Restore(_saved, Now + 5_000));
+            Assert.AreEqual("BCDFG", afterReload.Available(Now + 5_000));
+        }
+
+        [Test] public void TurningItDown_OrTheRoomEnding_ForgetsIt_OnTheDeviceToo()
+        {
+            var r = New();
+            r.Remember("BCDFG", Now, Now);
+            r.Clear();
+            Assert.IsNull(_saved);
+            Assert.IsFalse(New().Restore(_saved, Now));
+        }
+
+        [Test] public void LeavingACircleYouWereAloneIn_ForgetsIt()
+        {
+            var r = New();
+            r.Remember("BCDFG", Now, Now);
+            r.Offer("BCDFG", new Dictionary<string, RoomPlayer> { ["me"] = new RoomPlayer { online = true } }, "me", Now, Now);
+            Assert.IsNull(_saved);
+        }
+
+        [Test] public void LeavingWhileAFriendStays_KeepsIt()
+        {
+            var r = New();
+            r.Offer("BCDFG", WithFriend(), "me", Now, Now);
+            StringAssert.StartsWith("BCDFG|", _saved);
+        }
+
+        [Test] public void ALapsedRecord_IsDroppedAtLaunch()
+        {
+            var r = New();
+            Assert.IsFalse(r.Restore("BCDFG|" + Now, Now));
+            Assert.IsNull(r.Code);
+            Assert.IsNull(_saved, "and removed from the device");
+        }
+
+        [Test] public void LapsingLater_ForgetsIt_OnTheDeviceToo()
+        {
+            var r = New();
+            r.Remember("BCDFG", Now, Now);
+            Assert.IsNull(r.Available(Now + RoomCode.LifetimeMs));
+            Assert.IsNull(_saved);
+        }
+
+        [TestCase("")]
+        [TestCase(null)]
+        [TestCase("BCDFG")]
+        [TestCase("BCDFG|soon")]
+        [TestCase("AEIOU|99999999999999")]
+        [TestCase("BCDFG|1|2")]
+        public void AnUnreadableRecord_OffersNothing(string saved)
+        {
+            var r = New();
+            Assert.IsFalse(r.Restore(saved, Now));
+            Assert.IsNull(r.Available(Now));
+        }
+
+        [Test] public void ARecordFromTheFuture_IsDistrusted()
+        {
+            var r = New();
+            Assert.IsFalse(r.Restore("BCDFG|" + (Now + RoomCode.LifetimeMs + 60_000), Now), "no room lives longer than two hours");
+        }
+
+        [Test] public void Restoring_DoesNotWriteBack()
+        {
+            var r = New();
+            _saved = "untouched";
+            r.Restore("BCDFG|" + (Now + 1000), Now);
+            Assert.AreEqual("untouched", _saved);
+        }
+
+        [Test] public void WithNoStorage_ItStillWorks()
+        {
+            var r = new CircleRejoin();
+            Assert.IsTrue(r.Remember("BCDFG", Now, Now));
+            r.Clear();
+            Assert.IsNull(r.Code);
+        }
+    }
+
+    /// <summary>Back keeps both players in the circle: the host returns to the list, the guest's story stops, and the next pick plays for both.</summary>
+    public class CircleNextStoryTests
+    {
+        sealed class FakeStory : ICircleNarration
+        {
+            public int LineIndex { get; set; }
+            public int LineCount { get; set; } = 20;
+            public bool Paused { get; set; }
+            public bool Ended { get; set; }
+            public bool Narrating { get; set; }
+            public bool Following { get; set; }
+            public Func<int, CancellationToken, Task> LineGate { get; set; }
+            public event Action UserPaused { add { } remove { } }
+            public readonly List<string> Calls = new List<string>();
+            public void FollowTo(int line) { Calls.Add("follow " + line); LineIndex = line; Paused = false; }
+            public void Pause() { Calls.Add("pause"); Paused = true; }
+            public void Interrupt() { Calls.Add("interrupt"); Paused = true; }
+            public void Resume(int line) => Calls.Add("resume " + line);
+            public void Reach(int line) { LineIndex = line; LineGate?.Invoke(line, CancellationToken.None).GetAwaiter().GetResult(); }
+        }
+
+        sealed class FakeSpeech : IStorySpeech
+        {
+            public Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct) => Task.FromResult(new SpeechLine { Text = text });
+            public Task PlayAsync(SpeechLine line, Action<double> onStart, CancellationToken ct) => Task.CompletedTask;
+            public void SkipCurrent() { }
+            public void StopAll() { }
+        }
+
+        static T Run<T>(Task<T> t) => t.GetAwaiter().GetResult();
+        static void Run(Task t) => t.GetAwaiter().GetResult();
+        static readonly StoryLanguage En = StoryLanguages.Find("en");
+
+        long _now;
+        CircleSession _host, _guest;
+        FakeStory _hostStory, _guestStory;
+        readonly List<RoomInfo> _guestInfo = new List<RoomInfo>();
+
+        [SetUp] public void SetUp()
+        {
+            _now = 5_000_000;
+            _guestInfo.Clear();
+            var server = new FakeRoomServer { Now = () => _now };
+            Func<int, CancellationToken, Task> noWait = (ms, ct) => Task.CompletedTask;
+            _host = new CircleSession(new FakeRoomSync(server, "host"), "host", new FakeSpeech(), () => En, noWait, n => 0);
+            _guest = new CircleSession(new FakeRoomSync(server, "guest"), "guest", new FakeSpeech(), () => En, noWait, n => 0);
+            var code = Run(_host.CreateAsync("kings-drum", "en", new RoomPlayer { name = "H", platform = Platforms.Web }));
+            _hostStory = new FakeStory();
+            _host.AttachStory(_hostStory);
+            Run(_host.SetStateAsync(RoomStates.Story));
+            Run(_guest.JoinAsync(code, new RoomPlayer { name = "G", platform = Platforms.Quest }));
+            _guestStory = new FakeStory();
+            _guest.AttachStory(_guestStory);
+            _guest.InfoChanged += _guestInfo.Add;
+            _hostStory.Reach(6);
+        }
+
+        [Test] public void TheHostGoingBack_KeepsBothInTheCircle_AndStopsTheGuestsStory()
+        {
+            Run(_host.ReturnToListAsync());
+            Assert.IsNotNull(_host.Code, "still in the circle");
+            Assert.IsNotNull(_guest.Code);
+            Assert.AreEqual(RoomStates.Lobby, _guestInfo[_guestInfo.Count - 1].state, "the guest's app goes back to the list on this");
+            Assert.AreEqual("pause", _guestStory.Calls[_guestStory.Calls.Count - 1], "the guest's story stops with the host's");
+        }
+
+        [Test] public void TheNextStory_StartsForBoth_FromItsFirstLine_NotWhereTheLastOneWas()
+        {
+            Run(_host.ReturnToListAsync());
+            Run(_host.ChangeStoryAsync("seven-hot-stones", "en"));
+            Assert.AreEqual("seven-hot-stones", _guestInfo[_guestInfo.Count - 1].storyId, "the guest's app loads the host's pick");
+            Assert.AreEqual("seven-hot-stones", _host.Info.storyId);
+
+            var nextHost = new FakeStory();
+            _host.AttachStory(nextHost);
+            Run(_host.SetStateAsync(RoomStates.Story));
+            Assert.AreEqual(RoomStates.Story, _guestInfo[_guestInfo.Count - 1].state);
+
+            var nextGuest = new FakeStory();
+            _guest.AttachStory(nextGuest);
+            CollectionAssert.DoesNotContain(nextGuest.Calls, "follow 6", "the old story's line never carries over");
+            nextHost.Reach(0);
+            Assert.AreEqual("follow 0", nextGuest.Calls[nextGuest.Calls.Count - 1]);
+            CollectionAssert.IsEmpty(nextHost.Calls, "the host's own story is never moved");
+            nextHost.Reach(1);
+            Assert.AreEqual("follow 1", nextGuest.Calls[nextGuest.Calls.Count - 1]);
+        }
+
+        [Test] public void AGuestCannotGoBackForEveryone_OrPickTheStory()
+        {
+            Run(_guest.ReturnToListAsync());
+            Run(_guest.ChangeStoryAsync("seven-hot-stones", "en"));
+            Assert.AreEqual("kings-drum", _host.Info.storyId);
+            Assert.AreEqual(RoomStates.Story, _host.Info.state);
+            Assert.IsNotNull(_guest.Code, "the guest is still in the circle");
+            _hostStory.Reach(7);
+            CollectionAssert.DoesNotContain(_guestStory.Calls, "follow 7", "the guest stepped out of the telling: its story is detached");
+        }
+
+        [Test] public void AGuestWhoSteppedOut_RejoinsTheTelling_AtTheHostsLine()
+        {
+            _guest.DetachStory();
+            _hostStory.Reach(9);
+            var again = new FakeStory();
+            _guest.AttachStory(again);
+            CollectionAssert.AreEqual(new[] { "follow 9" }, again.Calls);
+        }
+    }
 }
+

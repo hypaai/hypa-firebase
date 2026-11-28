@@ -184,6 +184,7 @@ namespace HypaCore.Hybrid
             room.Players[_uid] = Seat(me, seat);
             room.Clients.Add(this);
             Code = normalized;
+            if (RoomHandover.HostGone(room.Players, room.Info.host)) _server.HandOver(room); // the host left while everyone else was away
             RoomChanged?.Invoke(Copy(room.Info));
             if (room.Clock != null) ClockChanged?.Invoke(Copy(room.Clock));
             foreach (var c in room.Clients.ToArray()) c.RaisePlayers(room);
@@ -194,7 +195,8 @@ namespace HypaCore.Hybrid
         {
             if (Code == null || !_server.Rooms.TryGetValue(Code, out var room)) { Code = null; return Task.CompletedTask; }
             var wasHost = room.Info.host == _uid;
-            if (wasHost && RoomHandover.NextHost(room.Players, _uid) == null) { _server.Close(Code); return Task.CompletedTask; } // nobody is left
+            // close only when nobody else holds a seat: a friend who is offline for a moment (a reload) can still come back
+            if (wasHost && !RoomLeave.OthersSeated(room.Players, _uid)) { _server.Close(Code); return Task.CompletedTask; }
             room.Players.Remove(_uid);
             room.Clients.Remove(this);
             if (wasHost) _server.HandOver(room);
@@ -225,6 +227,16 @@ namespace HypaCore.Hybrid
             var room = Mine();
             room.Players[_uid] = Seat(me, room.Players[_uid].seat);
             foreach (var c in room.Clients.ToArray()) c.RaisePlayers(room);
+            if (RoomHandover.HostGone(room.Players, room.Info.host)) _server.HandOver(room);
+            return Task.CompletedTask;
+        }
+
+        public Task SetStoryAsync(string storyId, string language)
+        {
+            var room = Host();
+            room.Info.storyId = storyId ?? "";
+            room.Info.language = language ?? "";
+            foreach (var c in room.Clients.ToArray()) c.RoomChanged?.Invoke(Copy(room.Info));
             return Task.CompletedTask;
         }
 

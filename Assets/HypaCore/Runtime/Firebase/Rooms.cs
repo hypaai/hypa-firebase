@@ -147,6 +147,22 @@ namespace HypaCore.Hybrid
             => hostUid != null && (!players.TryGetValue(hostUid, out var host) || host == null || !host.online);
     }
 
+    /// <summary>What happens to the room when a player leaves.</summary>
+    public static class RoomLeave
+    {
+        /// <summary>
+        /// Whether anyone other than <paramref name="uid"/> still holds a seat, online or not. A host leaving closes the room only
+        /// when nobody does: a friend who dropped for a moment (a page reload, a tunnel) can still come back and take the room.
+        /// Rooms nobody returns to are removed by the scheduled cleanup after two hours.
+        /// </summary>
+        public static bool OthersSeated(IReadOnlyDictionary<string, RoomPlayer> players, string uid)
+        {
+            if (players == null) return false;
+            foreach (var p in players) if (p.Key != uid && p.Value != null) return true;
+            return false;
+        }
+    }
+
     /// <summary><c>rooms/{code}/game/{uid}</c>.</summary>
     [Serializable]
     public sealed class GameResult

@@ -173,7 +173,8 @@ circleLinks/{circleUid}      { account?, accountType, reason, platform, at }    
 
 - The host is *gone* when their `players` entry is missing, or `online` is false, or `lastSeen` is more than 10 s old
   (`RoomPresence.TimeoutMs`). A host who leaves while another player is online hands the room over; the room closes only
-  when nobody else is online. A room whose host is lost with nobody to take it is deleted by `cleanupRooms` after 2 hours.
+  when nobody else holds a seat (`RoomLeave.OthersSeated`): a friend who is offline for a moment (a page reload) keeps it,
+  and takes it over when they come back. A room whose host is lost with nobody to take it is deleted by `cleanupRooms` after 2 hours.
 - The new host is the online player, other than the old host, with the lowest seat (`RoomHandover.NextHost`; for two players, the
   guest). Every client works this out the same way and the right one writes `host` = their own uid. The rules accept any
   online player of the room, only for themselves and only while the host is gone; if two try, the first write wins and the
@@ -186,6 +187,11 @@ circleLinks/{circleUid}      { account?, accountType, reason, platform, at }    
   gone), so they come back as a guest; if nobody takes it they are the host again and carry on from the room's `clock`
   line instead of restarting the story. A room you were alone in closes as you leave, so there is nothing to rejoin. After a
   leave or close the client forgets the old room's players, poses and host, so a rejoin reports the players afresh.
+- The host picks the story: `IRoomSync.SetStoryAsync(storyId, language)` (host only; the rules already let only the host write
+  `storyId` and `language`). Back from a story keeps both players in the circle: the host's `CircleSession.ReturnToListAsync`
+  writes a paused clock at line 0 and state `lobby`, so the guest's story stops and no line of the old story carries into
+  the next; the host's next pick (`ChangeStoryAsync`, then state `story`) loads and plays on the guest's device. A guest can
+  only play the room's story. Leave is a button on the circle's card. Clients listen to `storyId` and `language` too.
 - The host leads: only the host pauses, resumes or skips. A guest's controls are disabled, and a guest whose story stopped on
   their own device (app in the background, camp hidden) picks up at the host's current line (`CircleSession.CatchUp`).
 - Presence on disconnect only sets `players/{uid}/online` to false. Never register an `onDisconnect` that removes the room or a

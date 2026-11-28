@@ -86,6 +86,8 @@ namespace HypaCore.Hybrid
 
         /// <summary>Host only: "lobby", "story" or "game" (<see cref="RoomStates"/>).</summary>
         Task SetStateAsync(string state);
+        /// <summary>Host only: the story (and its language) the circle tells next, when the host picks another from the list.</summary>
+        Task SetStoryAsync(string storyId, string language);
         /// <summary>Host only: where the story is, so both players hear the same line at the same time.</summary>
         Task SetClockAsync(RoomClock clock);
         /// <summary>Updates your own entry (e.g. a raised hand). Presence (<c>online</c>) is kept by the implementation.</summary>

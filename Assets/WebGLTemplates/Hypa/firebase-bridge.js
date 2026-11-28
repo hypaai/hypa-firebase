@@ -628,6 +628,8 @@ function listen() {
   }));
   on("host", (v) => { if (v === null) closeRoom(); else sendEvent("roomHost", v); });
   on("state", (v) => { if (v !== null) sendEvent("roomState", v); });
+  on("storyId", (v) => { if (v !== null) sendEvent("roomStory", v); });
+  on("language", (v) => { if (v !== null) sendEvent("roomLanguage", v); });
   on("clock", (v) => { if (v !== null) sendEvent("roomClock", v); });
   on("players", (v) => sendEvent("roomPlayers", v || {}));
   on("poses", (v) => sendEvent("roomPoses", v || {}));
@@ -756,6 +758,12 @@ async function roomLeave({ closeRoom: close }) {
 function inRoom() { if (!room) throw new BridgeError("not_in_room", "Not in a room."); }
 
 async function roomSetState({ state }) { inRoom(); await set(roomRef("state"), state); return null; }
+async function roomSetStory({ storyId, language }) {
+  inRoom();
+  await set(roomRef("storyId"), String(storyId || "").slice(0, 64));
+  await set(roomRef("language"), String(language || "").slice(0, 16));
+  return null;
+}
 async function roomSetClock({ clock }) {
   inRoom();
   await set(roomRef("clock"), { lineIndex: Math.max(0, clock.lineIndex | 0), startedAtServerMs: clock.startedAtServerMs, paused: !!clock.paused });
@@ -794,7 +802,7 @@ const methods = {
   init, signIn, link, idToken: async () => (await user()).getIdToken(), appCheckToken,
   loadProgress, saveProgress, loadProfile, saveProfile, fetchFlags, generate, stream, generateTurn, logRoute, nanoStatus, nanoDownload,
   liveStart, liveSend, liveTool, liveHold,
-  roomCreate, roomJoin, roomLeave, roomSetState, roomSetClock, roomUpdateMe, roomPose, roomAnswer, roomGame, roomTakeOver,
+  roomCreate, roomJoin, roomLeave, roomSetState, roomSetStory, roomSetClock, roomUpdateMe, roomPose, roomAnswer, roomGame, roomTakeOver,
 };
 
 /** Runs a method. ctx: { emit(chunk), event(name, value), signal }. */

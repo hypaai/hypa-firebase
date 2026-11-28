@@ -244,3 +244,21 @@ or App Check token stopped the room outright.
 - Tests: `CircleRejoinTests` and `GuestFollowsTheHostTests` (HypaStories), rejoin tests in `WebRoomIdentityTests` and
   `RestRoomIdentityTests`, and 8 more in `tools/bridge-tests` (44 in all).
 
+## G09 fix, part 4: reloads, Back in a circle, and the local proxy
+
+- Reload: the circle you are in (or left while a friend stayed) is kept on the device (`CircleRejoin` persisted in
+  PlayerPrefs) and offered again at launch, so a reload or crash shows "Rejoin circle ABCDE".
+- A host leaving no longer closes the room while a friend still holds a seat offline (`RoomLeave.OthersSeated`), so a
+  friend who was reloading is not kicked out; they take the room when they come back (the fake room hands over on return).
+- Back keeps you in the circle: the host goes back to the list and the next pick plays for both
+  (`IRoomSync.SetStoryAsync`, `CircleSession.ReturnToListAsync` / `ChangeStoryAsync`, `roomSetStory` and `storyId` /
+  `language` listeners in the bridge, streams over REST); a guest follows the host's story from wherever they are; Leave
+  is on the circle's card.
+- The "pick the story" note no longer stays over the lobby when you go back without picking.
+- Development proxy: a web page served from this machine or the local network calls the Hypa proxy on its own origin (the
+  Hosting emulator rewrites `/hypa/**` to the Functions emulator) instead of the live proxy, which refused it (CORS) and
+  left the story silent and questions unanswered (`HypaConfig.WebProxyUrl`). HTTP proxies on the local network are
+  accepted. The local-run commands in `docs/story-circle.md` now start `functions` too.
+- Tests: `WebProxyConfigTests`, `RoomLeaveTests`, `CircleRejoinAfterReloadTests`, `CircleNextStoryTests`, more in
+  `WebRoomIdentityTests` and `RestRoomIdentityTests`, and 4 more bridge tests (48).
+
