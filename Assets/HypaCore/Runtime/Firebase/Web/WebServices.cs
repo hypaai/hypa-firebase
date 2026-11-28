@@ -122,7 +122,12 @@ namespace HypaCore.Hybrid.Web
             }
             foreach (var required in new[] { "apiKey", "projectId", "appId" })
                 if (firebase[required] == null) return null;
-            return new JObject { ["firebase"] = firebase, ["recaptchaEnterpriseSiteKey"] = ((string)web["recaptchaEnterpriseSiteKey"])?.Trim() ?? "" };
+            var config = new JObject { ["firebase"] = firebase, ["recaptchaEnterpriseSiteKey"] = ((string)web["recaptchaEnterpriseSiteKey"])?.Trim() ?? "" };
+            // The shared App Check debug token (tools/appcheck-debug.py), only in the git-ignored local config. The bridge uses it
+            // only on a page served from this machine or the local network.
+            var debugToken = ((string)clientConfig["appCheckDebugToken"])?.Trim();
+            if (!string.IsNullOrEmpty(debugToken)) config["appCheckDebugToken"] = debugToken;
+            return config;
         }
     }
 

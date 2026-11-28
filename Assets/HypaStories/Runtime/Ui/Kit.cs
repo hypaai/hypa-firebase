@@ -137,6 +137,8 @@ namespace HypaStories
         public TextMeshPro Label;
         public KitStyle Style;
         public Action OnPress, OnLong;
+        /// <summary>A pinch on the button while it is not <see cref="Interactable"/>: say why (a tooltip), instead of doing nothing.</summary>
+        public Action OnBlocked;
         /// <summary>No glow when hovered or selected (dense option grids); the selected edge still shows. Off by default.</summary>
         public bool Flat;
         public bool Selected { get => _selected; set { _selected = value; Paint(); } }
@@ -166,7 +168,7 @@ namespace HypaStories
             target.OnHover = on => { _hover = on; };
             target.OnPinch = k =>
             {
-                if (!_interactable) return;
+                if (!_interactable) { if (k != PinchKind.None) { _press = 0.4f; OnBlocked?.Invoke(); } return; }
                 if (k == PinchKind.Short) { _press = 1f; OnPress?.Invoke(); }
                 else if (k == PinchKind.Long) { _press = 1f; (OnLong ?? OnPress)?.Invoke(); }
             };

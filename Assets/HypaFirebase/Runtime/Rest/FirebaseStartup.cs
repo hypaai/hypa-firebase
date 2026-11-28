@@ -39,7 +39,11 @@ namespace HypaFirebase.Rest
             {
                 var json = JObject.Parse(File.ReadAllText(path));
                 var config = new FirebaseRestConfig((string)json["apiKey"], (string)json["projectId"], (string)json["appId"], (string)json["appCheckDebugToken"], (string)json["databaseUrl"]);
-                return string.IsNullOrEmpty(config.ApiKey) || string.IsNullOrEmpty(config.ProjectId) || string.IsNullOrEmpty(config.AppId) ? null : config;
+                var missing = string.IsNullOrEmpty(config.ApiKey) ? "apiKey" : string.IsNullOrEmpty(config.ProjectId) ? "projectId" : string.IsNullOrEmpty(config.AppId) ? "appId" : null;
+                if (missing == null) return config;
+                // found, but not usable: say so, or it reads as if the file were not there at all
+                Debug.LogWarning($"Hypa: {QuestRestSpike.ConfigFile} has no {missing}; playing on local data.");
+                return null;
             }
             catch (Exception e)
             {

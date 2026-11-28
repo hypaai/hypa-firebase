@@ -211,6 +211,7 @@ namespace HypaStories
             _list = new StoryListView(_ui, assets, Play, () => Go(Screen.Splash), ToggleSound, PickLanguage);
             _player = new PlayerView(_ui, () => { if (!CircleGuest) _story.Jump(-1); }, () => { if (!CircleGuest) _story.TogglePause(); }, () => { if (!CircleGuest) _story.Jump(1); },
                 OpenTry, CornerTap, ExitPlay, ToggleSound, q => _ask.SubmitText(q), ToggleRoom);
+            _player.SetTransportBlocked(ShowHostOnlyTip); // a guest's tap on the dimmed controls says why
             // DEBUG=true in .env only: otherwise the panel is never made and no call is recorded
             if (HypaConfig.Current.DebugMode)
             {
@@ -933,9 +934,21 @@ namespace HypaStories
                 if (started.IsCompleted && _ask.State == AskState.Idle) s.OnLocalAskEnded(); // the question could not start
             };
             s.CancelAsk += () => _ask.Cancel();
-            s.AnswerShown += text => _player.SetAnswer(text ?? "");
+            s.AnswerShown += text =>
+            {
+                _player.SetAnswer(text ?? "");
+                if (text == null) { _player.EndOthersQuestion(); return; } // the answer is over: back to the story
+                if (_circle != null && _circle.Turn != _circle.Uid && _ask.State == AskState.Idle)
+                    _player.ShowOthersQuestion(AskerName(), answering: true);
+            };
             s.AttendChanged += who =>
             {
+                if (who != null && who != s.Uid)
+                {
+                    _lastAsker = who;
+                    if (_ask.State == AskState.Idle) _player.ShowOthersQuestion(NameOf(s, who), answering: false);
+                }
+                else if (who == s.Uid) _player.EndOthersQuestion(); // our own question takes the panel
                 var other = who != null && who != s.Uid;
                 _camp.Teller.AttendTarget = other && _peer != null ? _peer.Head : null;
                 if (other) OnAsking(true); else if (who == null && _ask.State == AskState.Idle) OnAsking(false);
@@ -949,6 +962,22 @@ namespace HypaStories
             _race.StateChanged += OnRaceState;
             _circle = s;
             return s;
+        }
+
+        static string NameOf(CircleSession s, string uid)
+            => s?.Players != null && uid != null && s.Players.TryGetValue(uid, out var p) && p != null && !string.IsNullOrWhiteSpace(p.name) ? p.name : "Your friend";
+
+        /// <summary>The player whose question is being answered (the turn, or the last asker while their answer finishes).</summary>
+        string AskerName() => NameOf(_circle, _circle?.Turn ?? _lastAsker);
+        string _lastAsker;
+        int _tipId;
+
+        /// <summary>A guest tapped play/pause or skip: only the host moves the story in a circle.</summary>
+        void ShowHostOnlyTip()
+        {
+            _player.ShowTip("Only the host can control the story");
+            var id = ++_tipId;
+            At(2f, () => { if (id == _tipId) _player.ShowTip(""); });
         }
 
         static RoomPlayer CircleMe()
@@ -1204,6 +1233,9 @@ namespace HypaStories
         {
             var s = _circle;
             _circle = null;
+            _player?.EndOthersQuestion();
+            _player?.ShowTip("");
+            _lastAsker = null;
             if (s != null) { s.Closed -= OnCircleClosed; s.Dispose(); }
             if (_race != null) { _race.Dispose(); _race = null; _raceView?.Hide(); }
             if (_peer != null) { Destroy(_peer.gameObject); _peer = null; _peerUid = null; }
@@ -1525,6 +1557,7 @@ namespace HypaStories
                         if (Input.GetKeyDown(KeyCode.RightArrow)) _story.Jump(1);
                         if (Input.GetKeyDown(KeyCode.LeftArrow)) _story.Jump(-1);
                     }
+                    else if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.LeftArrow)) ShowHostOnlyTip();
                     if (Input.GetKeyDown(KeyCode.H) && (InCircle ? _ask.State == AskState.Idle : _ask.CanBegin) && !InHutTelling()) StartAsk();
                     if (Input.GetKeyDown(KeyCode.T)) OpenTry();
                     if (Input.GetKeyDown(KeyCode.Q)) { _qDown = Time.time; AskTap(); }

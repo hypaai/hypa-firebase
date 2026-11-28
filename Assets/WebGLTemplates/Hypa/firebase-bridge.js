@@ -50,10 +50,11 @@ function init(config, ctx) {
   if (config.roomTimeoutMs > 0) tokenMs = writeMs = config.roomTimeoutMs; // tests only
   if (config.roomHandoverWaitMs >= 0) handoverWaitMs = config.roomHandoverWaitMs; // tests only
   const app = initializeApp(config.firebase);
-  // The emulators do not check App Check, so it stays off there. The real project on localhost (?firebase=live) uses the
-  // App Check debug provider: register the token printed in the console in the Firebase console.
+  // The emulators do not check App Check, so it stays off there. The real project from a local page (?firebase=live) uses the
+  // App Check debug provider: the shared token from tools/appcheck-debug.py if the local config has one (registered for every
+  // platform), else a token the SDK prints in the console for you to register. Never on a public page.
   if (!config.emulators) {
-    if (location.hostname === "localhost" || location.hostname === "127.0.0.1") self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+    if (isLocalPage()) self.FIREBASE_APPCHECK_DEBUG_TOKEN = config.appCheckDebugToken || true;
     if (config.recaptchaEnterpriseSiteKey) {
       appCheck = initializeAppCheck(app, {
         provider: new ReCaptchaEnterpriseProvider(config.recaptchaEnterpriseSiteKey), isTokenAutoRefreshEnabled: true,
@@ -88,6 +89,16 @@ function init(config, ctx) {
   // Resolves once the cached user (if any) is restored, so a returning player keeps their anonymous uid.
   ready = auth.authStateReady();
   return ready.then(() => null);
+}
+
+/** This machine or the local network (HypaConfig.IsLocalHost): the only pages that may use an App Check debug token. */
+function isLocalPage() {
+  const h = location.hostname;
+  if (h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h.endsWith(".local")) return true;
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (!m) return false;
+  const a = +m[1], b = +m[2];
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 async function signIn() {
