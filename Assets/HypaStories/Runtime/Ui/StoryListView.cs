@@ -39,6 +39,10 @@ namespace HypaStories
             Root.SetParent(uiRoot, false);
             Follow = Root.gameObject.AddComponent<FollowView>();
             Follow.Distance = Arc; Follow.Height = -0.06f; Follow.YawOffset = 25f; Follow.Threshold = 40f; // right of the storyteller, who sits just right of the fire
+            // A phone's 75° view cannot hold the cards and the larger controls under them at eye level: lift the whole list
+            // so the cards sit above the middle of the screen and the controls below it (Back stays inside the bottom edge),
+            // and turn it in a little so the sound button stays on a 4:3 tablet.
+            if (PhoneUi.Active) { Follow.Height = 0.42f; Follow.YawOffset = 12f; }
             var cardMat = StoryCard.NewMaterial(a);
             var quad = StoryMeshes.Quad(StoryCard.W, StoryCard.H);
 
@@ -58,7 +62,9 @@ namespace HypaStories
             // under the row: pager, language, way back and sound
             _chrome = new GameObject("Controls").transform;
             _chrome.SetParent(Root, false);
-            _chrome.localPosition = new Vector3(0f, PhoneUi.Active ? -0.26f : -0.4f, -0.18f); // a little closer and larger than the cards: easy to read and reach
+            // a little closer and larger than the cards: easy to read and reach. Clear of the cards' lower edge (-0.315), so the
+            // pager never covers a card's Begin button.
+            _chrome.localPosition = new Vector3(0f, -0.4f, -0.18f);
             _chrome.localScale = Vector3.one * 1.15f;
             var phone = PhoneUi.Active;
             var chev = phone ? 0.07f : 0.05f;
