@@ -109,13 +109,13 @@ namespace HypaStories
             _blocked = HitsButton(at); // this finger landed on a button: a pinch, not a turn of the head
         }
 
-        /// <summary>True when <paramref name="screen"/> is on a pinchable control. The previous frame's hover is the last touch, which on a phone stays put after the finger lifts.</summary>
+        /// <summary>True when <paramref name="screen"/> is on a pinchable control, using the pointer's own reach.</summary>
         static bool HitsButton(Vector2 screen)
         {
             var cam = Camera.main;
-            if (cam == null) return false;
-            var ray = cam.ScreenPointToRay(screen);
-            return Physics.Raycast(ray, out var hit, 12f) && hit.collider.GetComponentInParent<PinchTarget>() != null;
+            var pointer = PinchPointer.Instance;
+            if (cam == null || pointer == null) return false;
+            return pointer.TargetAlong(cam.ScreenPointToRay(screen)) != null;
         }
 
         void Drag(Vector2 at, bool always)

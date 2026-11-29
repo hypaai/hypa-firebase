@@ -83,6 +83,19 @@ namespace HypaCore
             _was = pinching;
             return kind;
         }
+
+        /// <summary>
+        /// Abandons the pinch without a tap. A second finger has landed, so the one already down must not take the tap
+        /// and must not stay held while the new finger starts its own.
+        /// </summary>
+        public void Drop()
+        {
+            _tracker.Reset();
+            _pressed = null;
+            _was = false;
+            _recent = null;
+            _recentAt = double.NegativeInfinity;
+        }
     }
 
     /// <summary>
@@ -193,38 +206,81 @@ namespace HypaCore
     /// <summary>Mouse as a hand: ray through the cursor, left button = pinch.</summary>
     public sealed class MouseInput : IPinchInput
     {
-        public bool IsPinching => Input.GetMouseButton(0);
+        /// <summary>The phone touch that owns the pinch, or <see cref="int.MinValue"/> when none does. A desktop cursor leaves this unset and pinches with the mouse button. On a phone the finger that landed owns it, including a thumb alone on the walk stick.</summary>
+        public int PinchFinger => _pinchFinger;
+        int _pinchFinger = int.MinValue;
+        bool _pinching, _aimed;
+        Vector3 _aim;
+
+        public bool IsPinching
+        {
+            get
+            {
+                Resolve();
+                return _pinching;
+            }
+        }
         public bool TryGetRay(out Ray ray)
         {
+            Resolve();
             var cam = Camera.main;
-            if (cam == null || !AimPoint(out var point)) { ray = default; return false; }
-            ray = cam.ScreenPointToRay(point, Camera.MonoOrStereoscopicEye.Mono);
+            if (cam == null || !_aimed) { ray = default; return false; }
+            ray = cam.ScreenPointToRay(_aim, Camera.MonoOrStereoscopicEye.Mono);
             return true;
         }
         public void Pulse() { }
 
         /// <summary>
-        /// Where the pointer is aiming. A desktop cursor aims even while the button is up. On a phone the last touch
-        /// stays in <see cref="Input.mousePosition"/> after the finger lifts, so a resting finger aims at nothing:
-        /// otherwise the control that later appears in that spot lights up as if it were chosen.
+        /// Where the pointer is aiming, and which finger is pinching. A desktop cursor aims even while the button is up.
+        /// On a phone the last touch stays in <see cref="Input.mousePosition"/> after the finger lifts, so a resting finger
+        /// aims at nothing. A finger that just landed takes the aim from one already down (a thumb on the walk stick),
+        /// and that older finger does not take it back when the new one lifts.
         /// </summary>
-        static bool AimPoint(out Vector3 point)
+        void Resolve()
         {
             if (!PhoneUi.Active)
             {
-                point = Input.mousePosition;
-                return true;
+                _pinchFinger = int.MinValue;
+                _aimed = true;
+                _aim = Input.mousePosition;
+                _pinching = Input.GetMouseButton(0);
+                return;
             }
+
+            var beganId = int.MinValue;
+            var beganAt = Vector2.zero;
+            var heldAt = Vector2.zero;
+            var held = false;
             for (var i = 0; i < Input.touchCount; i++)
             {
                 var t = Input.GetTouch(i);
                 if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled) continue;
-                point = t.position;
-                return true;
+                if (t.phase == TouchPhase.Began) { beganId = t.fingerId; beganAt = t.position; } // the last one in the list: the newest
+                if (t.fingerId == _pinchFinger) { held = true; heldAt = t.position; }
             }
-            if (Input.GetMouseButton(0)) { point = Input.mousePosition; return true; }
-            point = default;
-            return false;
+
+            if (beganId != int.MinValue && beganId != _pinchFinger)
+            {
+                _pinchFinger = beganId;
+                _aimed = true; _aim = beganAt; _pinching = true;
+                return;
+            }
+            if (held)
+            {
+                _aimed = true; _aim = heldAt; _pinching = true;
+                return;
+            }
+
+            _pinchFinger = int.MinValue;
+            _pinching = false;
+            _aimed = false;
+            // A phone that reports no touches still aims while the mouse button is down.
+            if (Input.touchCount == 0 && Input.GetMouseButton(0))
+            {
+                _aimed = true;
+                _aim = Input.mousePosition;
+                _pinching = true;
+            }
         }
     }
 
@@ -257,7 +313,13 @@ namespace HypaCore
     /// <summary>
     /// One per app (persists across scenes). Raycasts the pinch ray every frame, sends hover enter/exit and pinch
     /// gestures to the PinchTarget under the ray. Modes never poll input themselves.
+    /// On a phone or the web it runs before gameplay and the walk controls, so <see cref="Hover"/> and <see cref="Pressed"/>
+    /// are this frame's finger when a stone, a hat or a drum asks whether the press landed on a button. Quest keeps the
+    /// unset order: Meta refreshes the hand in Update, and an earlier pointer would aim with the previous frame's pose.
     /// </summary>
+#if HYPA_FLAT
+    [DefaultExecutionOrder(-100)]
+#endif
     public sealed class PinchPointer : MonoBehaviour
     {
         public static PinchPointer Instance { get; private set; }
@@ -273,6 +335,7 @@ namespace HypaCore
         float _lastOnTarget = float.NegativeInfinity;
         readonly PinchRouter<PinchTarget> _router = new PinchRouter<PinchTarget>();
         PinchTarget _hover;
+        int _contact = int.MinValue;
         LineRenderer _line; Transform _cursor; Renderer _cursorR;
 
         /// <summary>The target under the ray right now (null = nothing pinchable).</summary>
@@ -312,11 +375,7 @@ namespace HypaCore
             {
                 var back = device ? BackReach : 0f;
                 var cast = new Ray(ray.origin - ray.direction * back, ray.direction);
-                if (Physics.Raycast(cast, out var h, MaxDistance + back))
-                {
-                    hit = h.collider.GetComponentInParent<PinchTarget>();
-                    hitPoint = h.point; hitSomething = true;
-                }
+                if (Cast(cast, MaxDistance + back, out var h, out hit)) { hitPoint = h.point; hitSomething = true; }
             }
             // The ray only shows where it can be used: on a button, over a panel (see PointerZone), on something a game aims at,
             // or holding a pinch that started on a button. Resting hands, punches and drum strikes draw nothing.
@@ -340,6 +399,14 @@ namespace HypaCore
                 if (_hover != null) { _hover.OnHover?.Invoke(true); input.Pulse(); }
             }
 
+            if (input is MouseInput mouse)
+            {
+                var finger = mouse.PinchFinger;
+                // A newer finger landed while an older one is still down: drop the old pinch without a tap.
+                if (_contact != int.MinValue && finger != int.MinValue && finger != _contact) _router.Drop();
+                _contact = finger;
+            }
+
             var pinching = input.IsPinching;
             var kind = _router.Update(pinching, Time.realtimeSinceStartupAsDouble, hit, t => t.AcceptsSlide, out var target, t => t.OnPinch != null && !t.Busy);
             if (kind != PinchKind.None && target != null && !target.Busy) target.OnPinch?.Invoke(kind);
@@ -352,6 +419,18 @@ namespace HypaCore
         }
 
         bool _wasPinching;
+
+        /// <summary>The pinchable control under <paramref name="ray"/>, within <see cref="MaxDistance"/>. The same test a finger's first frame uses.</summary>
+        public PinchTarget TargetAlong(Ray ray) => Cast(ray, MaxDistance, out _, out var target) ? target : null;
+
+        static bool Cast(Ray ray, float distance, out RaycastHit hit, out PinchTarget target)
+        {
+            target = null;
+            hit = default;
+            if (distance <= 0f || !Physics.Raycast(ray, out hit, distance)) return false;
+            target = hit.collider.GetComponentInParent<PinchTarget>();
+            return true;
+        }
 
         // ---------- Visible pointer (hands and controllers, only near something pinchable; the mouse has its own cursor) ----------
 

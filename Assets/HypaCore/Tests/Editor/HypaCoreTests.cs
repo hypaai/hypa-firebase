@@ -359,6 +359,18 @@ namespace HypaCore.Tests
             Assert.IsNull(target, "a word never picks up a stray pinch");
         }
 
+        [Test] public void Router_Drop_LetsTheNextFingerStartClean()
+        {
+            var r = Router();
+            r.Update(true, 0, "thumb", SlideOk, out _);
+            r.Drop();
+            Assert.IsNull(r.Pressed, "the finger already down is forgotten");
+            Assert.AreEqual(PinchKind.None, r.Update(true, 0.2, "button", SlideOk, out _));
+            Assert.AreEqual("button", r.Pressed);
+            Assert.AreEqual(PinchKind.Short, r.Update(false, 0.4, "button", SlideOk, out var target));
+            Assert.AreEqual("button", target);
+        }
+
         [Test] public void FitLineHeight_ShrinksOnlyWhenNeeded_AndNotBelowTheFloor()
         {
             Assert.AreEqual(0.02f, Ui.FitLineHeight("Short", 0.02f, 0.2f), "fits already: unchanged");
