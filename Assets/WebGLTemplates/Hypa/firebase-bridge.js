@@ -938,8 +938,16 @@ async function sendPending() {
       });
       acknowledgeStory(id);
     } catch (e) {
+      // Drop only a save the server will never accept. A timeout, a busy server, a dead token, or no
+      // code at all can clear up, so those stay queued. An account change keeps the save too.
+      const switched = auth.currentUser?.uid !== uid;
+      if (!switched && (e.code === "permission-denied" || e.code === "invalid-argument" || e.code === "failed-precondition")) {
+        console.warn("Hypa: story result not saved (" + e.code + ").");
+        acknowledgeStory(id);
+        continue;
+      }
       if (e.code !== "unavailable") console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
-      return false; // retain the entry on failure, including an account switch during the send
+      return false;
     }
   }
   return true;
@@ -949,10 +957,11 @@ function flushStories() {
   loadPending();
   if (flushing) { flushAgain = true; return flushing; }
   flushing = (async () => {
-    // A result saved while a send is in flight is not in that send. Loop until the queue caught up, or the network is down.
+    // A result saved while a send is in flight is not in that send. Loop until the queue caught up.
+    // A retryable failure ends the pass, unless a save arrived during it.
     do {
       flushAgain = false;
-      if (!await sendPending()) return;
+      if (!await sendPending() && !flushAgain) return;
     } while (flushAgain && pendingStories.size);
   })().finally(() => { flushing = null; });
   return flushing;

@@ -15,6 +15,7 @@ namespace HypaStories
     public sealed class StoryListView
     {
         const float Arc = 1.3f, StepDeg = 24f;
+        static float DotGap => PhoneUi.Active ? 0.036f : 0.028f;
 
         public readonly Transform Root;
         public readonly KitGroup Chrome;
@@ -22,6 +23,7 @@ namespace HypaStories
         readonly List<StoryCard> _cards = new List<StoryCard>();
         readonly List<StoryCard> _catalog = new List<StoryCard>();
         readonly List<KitPanel> _dots = new List<KitPanel>();
+        readonly List<Transform> _dotHits = new List<Transform>();
         readonly List<(StoryLanguage lang, KitButton btn)> _chips = new List<(StoryLanguage, KitButton)>();
         readonly Action<int> _begin;
         readonly Transform _chrome;
@@ -39,6 +41,10 @@ namespace HypaStories
             Root.SetParent(uiRoot, false);
             Follow = Root.gameObject.AddComponent<FollowView>();
             Follow.Distance = Arc; Follow.Height = -0.06f; Follow.YawOffset = 25f; Follow.Threshold = 40f; // right of the storyteller, who sits just right of the fire
+            // A phone's 75° view cannot hold the cards and the larger controls under them at eye level: lift the whole list
+            // so the cards sit above the middle of the screen and the controls below it (Back stays inside the bottom edge),
+            // and turn it in a little so the sound button stays on a 4:3 tablet.
+            if (PhoneUi.Active) { Follow.Height = 0.42f; Follow.YawOffset = 12f; }
             var cardMat = StoryCard.NewMaterial(a);
             var quad = StoryMeshes.Quad(StoryCard.W, StoryCard.H);
 
@@ -58,39 +64,60 @@ namespace HypaStories
             // under the row: pager, language, way back and sound
             _chrome = new GameObject("Controls").transform;
             _chrome.SetParent(Root, false);
-            _chrome.localPosition = new Vector3(0f, -0.4f, -0.18f); // a little closer and larger than the cards: easy to read and reach
+            // a little closer and larger than the cards: easy to read and reach. Clear of the cards' lower edge (-0.315), so the
+            // pager never covers a card's Begin button.
+            _chrome.localPosition = new Vector3(0f, -0.4f, -0.18f);
             _chrome.localScale = Vector3.one * 1.15f;
-            Kit.Button(_chrome, new Vector3(-0.11f, 0f, 0f), new Vector2(0.05f, 0.05f), null, "chevron-left", KitStyle.Ghost, () => Focus(Index - 1));
-            Kit.Button(_chrome, new Vector3(0.11f, 0f, 0f), new Vector2(0.05f, 0.05f), null, "chevron-right", KitStyle.Ghost, () => Focus(Index + 1));
+            var phone = PhoneUi.Active;
+            var chev = phone ? 0.07f : 0.05f;
+            Kit.Button(_chrome, new Vector3(phone ? -0.22f : -0.11f, 0f, 0f), new Vector2(chev, chev), null, "chevron-left", KitStyle.Ghost, () => Focus(Index - 1));
+            Kit.Button(_chrome, new Vector3(phone ? 0.22f : 0.11f, 0f, 0f), new Vector2(chev, chev), null, "chevron-right", KitStyle.Ghost, () => Focus(Index + 1));
             for (var i = 0; i < _catalog.Count; i++)
             {
                 var index = i;
                 var dot = Kit.Panel(_chrome, "Dot", Vector3.zero, new Vector2(0.012f, 0.012f), 0.006f,
                     KitTheme.Dim, KitTheme.Dim, KitTheme.Clear, 12, 0f);
-                var col = dot.gameObject.AddComponent<BoxCollider>();
-                col.size = new Vector3(0.6f, 0.6f, 0.5f); // in the dot's (padded) scale: about 2.5 cm
-                dot.gameObject.AddComponent<PinchTarget>().OnPinch = k => { if (k == PinchKind.Short) Focus(index); };
+                if (phone)
+                {
+                    // The mark grows when selected. Its tap box stays a sibling at scale 1, one spacing wide, so neighbours
+                    // meet and never cover each other, and the box does not stick out toward the language chips.
+                    var hit = new GameObject("Dot hit").transform;
+                    hit.SetParent(_chrome, false);
+                    var col = hit.gameObject.AddComponent<BoxCollider>();
+                    col.size = new Vector3(DotGap, 0.06f, 0.02f);
+                    hit.gameObject.AddComponent<PinchTarget>().OnPinch = k => { if (k == PinchKind.Short) Focus(index); };
+                    _dotHits.Add(hit);
+                }
+                else
+                {
+                    var col = dot.gameObject.AddComponent<BoxCollider>();
+                    col.size = new Vector3(0.6f, 0.6f, 0.5f); // in the dot's padded scale: about 2.5 cm
+                    dot.gameObject.AddComponent<PinchTarget>().OnPinch = k => { if (k == PinchKind.Short) Focus(index); };
+                }
                 _dots.Add(dot);
             }
 
-            // languages: four chips a row, as many rows as it takes
+            // languages: four chips a row, as many rows as it takes. On a phone each chip is a finger target, so the row is taller.
             const int perRow = 4;
-            const float row = 0.056f;
+            float row = phone ? 0.09f : 0.056f;
+            float chipW = phone ? 0.16f : 0.112f, chipH = phone ? 0.078f : 0.048f, step = phone ? 0.17f : 0.118f;
             var rows = (StoryLanguages.All.Length + perRow - 1) / perRow;
             var extra = (rows - 1) * row;
-            Kit.Glass(_chrome, "Language", new Vector3(0f, -0.075f - extra / 2f, 0.004f), new Vector2(0.56f, 0.07f + extra), 0.035f);
-            Kit.Icon(_chrome, "languages", new Vector3(-0.25f, -0.075f - extra / 2f, 0f), 0.026f, KitTheme.Dim);
+            float langY = phone ? -0.1f : -0.075f;
+            Kit.Glass(_chrome, "Language", new Vector3(0f, langY - extra / 2f, 0.004f), new Vector2(phone ? 0.78f : 0.56f, (phone ? 0.1f : 0.07f) + extra), 0.035f);
+            Kit.Icon(_chrome, "languages", new Vector3(phone ? -0.36f : -0.25f, langY - extra / 2f, 0f), phone ? 0.036f : 0.026f, KitTheme.Dim);
             for (var i = 0; i < StoryLanguages.All.Length; i++)
             {
                 var lang = StoryLanguages.All[i];
-                var pos = new Vector3(-0.165f + i % perRow * 0.118f, -0.075f - i / perRow * row, 0f);
-                var btn = Kit.Button(_chrome, pos, new Vector2(0.112f, 0.048f), lang.Name, null, KitStyle.Ghost, null, null, 0.017f);
+                var pos = new Vector3((phone ? -0.22f : -0.165f) + i % perRow * step, langY - i / perRow * row, 0f);
+                var btn = Kit.Button(_chrome, pos, new Vector2(chipW, chipH), lang.Name, null, KitStyle.Ghost, null, null, phone ? 0.022f : 0.017f);
                 btn.OnPress = () => pickLanguage(lang);
                 _chips.Add((lang, btn));
             }
 
-            Kit.Button(_chrome, new Vector3(-0.19f, -0.155f - extra, 0f), new Vector2(0.15f, 0.052f), "Back", "arrow-left", KitStyle.Ghost, back, null, 0.018f);
-            _sound = Kit.Button(_chrome, new Vector3(0.235f, -0.155f - extra, 0f), new Vector2(0.052f, 0.052f), null, "volume-2", KitStyle.Ghost, toggleSound);
+            float foot = (phone ? -0.22f : -0.155f) - extra;
+            Kit.Button(_chrome, new Vector3(phone ? -0.26f : -0.19f, foot, 0f), new Vector2(phone ? 0.2f : 0.15f, phone ? 0.078f : 0.052f), "Back", "arrow-left", KitStyle.Ghost, back, null, phone ? 0.024f : 0.018f);
+            _sound = Kit.Button(_chrome, new Vector3(phone ? 0.30f : 0.235f, foot, 0f), new Vector2(phone ? 0.078f : 0.052f, phone ? 0.078f : 0.052f), null, "volume-2", KitStyle.Ghost, toggleSound);
             SetLanguage(StoryLanguages.Current);
             Chrome = _chrome.gameObject.AddComponent<KitGroup>();
             Chrome.Refresh();
@@ -120,8 +147,15 @@ namespace HypaStories
             foreach (var card in _cards) card.Root.gameObject.SetActive(true);
             for (var i = 0; i < _dots.Count; i++)
             {
-                _dots[i].gameObject.SetActive(i < Count);
-                _dots[i].transform.localPosition = new Vector3((i - (Count - 1) / 2f) * 0.028f, 0f, 0f);
+                var on = i < Count;
+                _dots[i].gameObject.SetActive(on);
+                var x = (i - (Count - 1) / 2f) * DotGap;
+                _dots[i].transform.localPosition = new Vector3(x, 0f, 0f);
+                if (PhoneUi.Active)
+                {
+                    _dotHits[i].gameObject.SetActive(on);
+                    _dotHits[i].localPosition = new Vector3(x, 0f, 0f);
+                }
             }
             _pos = _target = 0f;
             Layout(0f, true);
@@ -187,7 +221,8 @@ namespace HypaStories
                 if (i >= Count) continue;
                 var on = Mathf.Abs(i - _pos) < 0.5f;
                 _dots[i].Top = _dots[i].Bottom = on ? KitTheme.Ember : KitTheme.Faint;
-                _dots[i].Resize(on ? new Vector2(0.026f, 0.012f) : new Vector2(0.012f, 0.012f));
+                var dot = PhoneUi.Active ? 1.7f : 1f;
+                _dots[i].Resize((on ? new Vector2(0.026f, 0.012f) : new Vector2(0.012f, 0.012f)) * dot);
             }
         }
     }

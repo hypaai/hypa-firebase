@@ -226,7 +226,7 @@ namespace HypaStories
             // Back (to the Hypa home menu: only under the shell), Hut, Gather round, Village: one row in front of you at the start.
             _splash = new SplashView(_world, _ui, _camp.Fire.Root, assets.logo, () => OpenStories(false), on => _portalHover = on,
                 HypaShell.Instance != null ? (System.Action)(() => HypaShell.Instance.ExitToHome()) : null,
-                () => Places.GoTo(PlaceIds.Hut), () => Places.GoTo(PlaceIds.Gathering), EditProfile, () => ShowCircle());
+                () => Places.GoTo(PlaceIds.Hut), () => Places.GoTo(PlaceIds.Gathering));
             _list = new StoryListView(_ui, assets, Play, () => Go(Screen.Splash), ToggleSound, PickLanguage);
             _player = new PlayerView(_ui, () => { if (!CircleGuest) _story.Jump(-1); }, () => { if (!CircleGuest) _story.TogglePause(); }, () => { if (!CircleGuest) _story.Jump(1); },
                 OpenTry, CornerTap, ExitPlay, ToggleSound, q => _ask.SubmitText(q), ToggleRoom);
@@ -641,6 +641,7 @@ namespace HypaStories
         void ReturnFromStoryGame()
         {
             StopGameSpeech();
+            Recenter(CampWorld.StorySeat); // a walk during the game must not leave you out of earshot of the storyteller
             _player.Root.gameObject.SetActive(true);
             _player.Follow.Snap();
             if (!_resumeAfterGame || !_story.Live || _story.Ended) { _resumeAfterGame = false; _resumeLine = -1; return; }
@@ -654,6 +655,7 @@ namespace HypaStories
             StopGameSpeech();
             _resumeAfterGame = false;
             _resumeLine = -1;
+            Recenter(CampWorld.StorySeat); // a walk during the game must not leave you out of earshot of the storyteller
             _player.Root.gameObject.SetActive(true);
             _player.Follow.Snap();
             _story.Live = true;
@@ -1637,13 +1639,6 @@ namespace HypaStories
             }
         }
 
-        void EditProfile()
-        {
-            // Available from the splash only; reload returns through the creator with a copy of the saved profile.
-            AppRouter.Request(ProfileCreator.EditRoute);
-            UnityEngine.SceneManagement.SceneManager.LoadScene(HypaScenes.Story);
-        }
-
         float _qDown;
 
         /// <summary>The old woman in the hut is telling you about a thing, or you're out on the trails: a raised hand is not for the fire.</summary>
@@ -2290,7 +2285,7 @@ namespace HypaStories
             Kit.Text(row, title, 0.02f, new Vector3(0f, 0.058f, 0f), new Vector2(0.5f, 0.03f), KitTheme.Dim);
             buttons(row);
             var f = row.gameObject.AddComponent<FollowView>();
-            f.Distance = 0.95f; f.Height = -0.34f;
+            f.Distance = 0.95f; f.Height = PhoneUi.Active ? -0.22f : -0.34f;
             var g = row.gameObject.AddComponent<KitGroup>();
             g.Refresh();
             g.Set(0f);

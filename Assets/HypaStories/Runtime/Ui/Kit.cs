@@ -315,6 +315,8 @@ namespace HypaStories
 
         void LateUpdate()
         {
+            // A phone holds the panel in the hand. The same metres need to cover more of the glass than they do in a headset.
+            if (PhoneUi.Active) transform.localScale = Vector3.one * PhoneUi.Panel;
             var h = Head;
             if (h == null) return;
             if (!_placed) { Snap(); return; }

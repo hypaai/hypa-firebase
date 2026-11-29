@@ -28,7 +28,7 @@ For ASR, set `language` to `auto` to omit the language hint. For translation, se
 
 TTS returns a signed audio link by default. The WebGL client explicitly requests inline audio to avoid a cross-origin fetch. For a voice-only request, the proxy looks up a matching model and asks for an explicit model if several match.
 
-All four routes accept an optional `model`. With a blank model or `"auto"`, speech, transcription, and translation ask Hypa to choose, with the voice matching described above. Automatic chat tries Muse Spark, Gemini 3.5 Flash, Muse Glimmer, and Muse Wonder in that order. All chat attempts share one 20-second budget and count as one proxy request. An explicit `provider/model` is tried on its own. `model` in the response identifies the model that answered.
+All four routes accept an optional `model`. With a blank model or `"auto"`, speech, transcription, and translation ask Hypa to choose, with the voice matching described above. Speech waits 40 seconds, long enough for Auto to abandon a slow voice and try the next. Automatic chat tries Muse Spark, Gemini 3.5 Flash, Muse Glimmer, and Muse Wonder in that order. All chat attempts share one 20-second budget and count as one proxy request. An explicit `provider/model` is tried on its own. `model` in the response identifies the model that answered.
 
 ### Errors
 
@@ -59,7 +59,7 @@ Remote Config parameters (read server-side, cached 5 min; built-in defaults are 
 
 | Parameter | Default |
 | --- | --- |
-| `proxy_daily_seconds_per_user` | 600 |
+| `proxy_daily_seconds_per_user` | 1800 |
 | `proxy_daily_requests_per_user` | 400 |
 | `proxy_global_daily_seconds` | 20000 |
 | `proxy_global_daily_requests` | 10000 |
