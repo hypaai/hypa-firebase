@@ -15,12 +15,14 @@ Shader "HypaStories/UIPanel"
         _Glow ("Glow", Color) = (1, 0.6, 0.25, 0)
         _Shadow ("Shadow", Float) = 0.35
         _Opacity ("Opacity", Float) = 1
+        // LEqual (4) by default; a phone draws the panels that follow you on top of the world (Always, 8)
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("ZTest", Float) = 4
     }
     SubShader
     {
         Tags { "Queue" = "Transparent" "RenderType" = "Transparent" "IgnoreProjector" = "True" }
         Blend One OneMinusSrcAlpha
-        Cull Off ZWrite Off
+        Cull Off ZWrite Off ZTest [_ZTest]
         Pass
         {
             CGPROGRAM

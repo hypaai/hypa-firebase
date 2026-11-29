@@ -44,6 +44,20 @@ namespace HypaStories
             }
         }
 
+        /// <summary>
+        /// The middle of the row <see cref="Add"/> makes, from its origin (the place you are in sits at 0, so with Back and a place on
+        /// its left the row's middle is left of 0). For centring something under the row. Pure, unit tested.
+        /// </summary>
+        public static float CenterX(string here, bool back)
+        {
+            var (left, _) = Sides(here);
+            var hereW = Width(here, true);
+            var leftEdge = -hereW / 2f - Gap - Width(left, false) - (back ? Gap + BackW : 0f);
+            var (_, right) = Sides(here);
+            var rightEdge = hereW / 2f + Gap + Width(right, false);
+            return (leftEdge + rightEdge) / 2f;
+        }
+
         /// <summary>The places either side of the one you are in, keeping the Hut, Camp, Village order. Pure, unit tested.</summary>
         public static (string left, string right) Sides(string here)
         {

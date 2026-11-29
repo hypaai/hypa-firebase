@@ -294,30 +294,70 @@ namespace HypaStories
             _items.Add(item);
         }
 
+        /// <summary>
+        /// How far an item card may tip up to face you, as the tangent of the angle: 50° on Quest and the web; 80° on a phone, where you
+        /// stand close and look down on the low shelves, and at 50° the cards looked squashed (short). Pure.
+        /// </summary>
+        public static float CardTiltLimit(bool phone) => phone ? 5.67f : 1.19f;
+
         /// <summary>Whether the item cards step aside: on a phone, while a story is open and its panel shows. Pure, so it is tested.</summary>
         public static bool CardsStepAside(bool phone, bool telling, bool panelShown) => phone && telling && panelShown;
 
         /// <summary>The hut's language chips: how far away. On a phone, each chip row and the glass are taller (finger targets).</summary>
-        public const float LanguagesDistance = 1.05f, PhoneChipRow = 0.09f, PhoneGlassH = 0.1f;
-        /// <summary>The gap kept between the door's place row and the language chips under it on a phone.</summary>
-        const float PhoneRowGap = 0.02f;
+        public const float LanguagesDistance = 1.05f, PhoneChipRow = 0.09f, PhoneGlassH = 0.1f, PhoneGlassW = 0.78f;
+        /// <summary>On a phone: "Talk with her" beside the chips inside the hut (so the whole group sits low, under the item cards).</summary>
+        public const float PhoneTalkW = 0.3f, PhoneTalkGap = 0.03f;
+        /// <summary>On a phone: the gap under the door's place row, and the margin kept over the screen's bottom edge inside.</summary>
+        public const float PhoneRowGap = 0.045f, PhoneBottomMargin = 0.08f;
+
+        /// <summary>How much lower the last row of chips is than the first.</summary>
+        static float Extra(bool phone) => ((StoryLanguages.All.Length + 3) / 4 - 1) * (phone ? PhoneChipRow : 0.056f);
 
         /// <summary>
-        /// How far below the eyes the language chips sit. On Quest and a desktop browser: 0.22 m. On a phone the door's place row is
-        /// raised to that same height and every panel is scaled up, so at the door the chips lay on the row, and inside they covered her
-        /// and the item cards. There they go just under where the row is, which is clear ground at the door and inside.
+        /// Where the hut's language chips go, as a <see cref="FollowView"/> height and turn, with the chips' and the talk button's places
+        /// inside it. On Quest and a desktop browser: 0.22 m below the eyes, "Talk with her" under the chips, as always. On a phone the
+        /// door's place row is raised and every panel scaled up, so the chips lay on the row at the door, and inside they covered her and
+        /// the item cards. There: at the door, just under the row and centred on it (<paramref name="rowCenterX"/>, in the row's own
+        /// units: it is not centred on its origin); inside, low near the bottom of the screen, with "Talk with her" beside them. Pure.
         /// </summary>
-        public static float LanguagesHeight
+        public static (float height, float yaw, float chipsX, Vector2 talk) LanguagesLayout(bool phone, bool atDoor, float rowCenterX)
         {
-            get
+            var extra = Extra(phone);
+            if (!phone) return (-0.22f, 0f, 0f, new Vector2(0f, -extra - 0.075f));
+            var s = PhoneUi.Panel;
+            var glassTop = PhoneGlassH / 2f;               // the first chip row is at 0; the glass reaches this far above it
+            var glassBottom = extra + PhoneGlassH / 2f;    // and this far below
+            if (atDoor)
             {
-                if (!PhoneUi.Active) return -0.22f;
-                var s = PhoneUi.Panel;
                 // the row is 0.95 m away and the chips farther: bring the row's bottom edge out to their distance so they line up on screen
                 var rowBottom = (SplashView.RowHeight - PlaceButtons.Height / 2f * s) * (LanguagesDistance / SplashView.RowDistance);
-                var glassTop = PhoneGlassH / 2f; // the first chip row is at 0; the glass reaches this far above it
-                return rowBottom - PhoneRowGap - glassTop * s;
+                var yaw = Mathf.Atan2(rowCenterX * s, SplashView.RowDistance) * Mathf.Rad2Deg;
+                return (rowBottom - PhoneRowGap - glassTop * s, yaw, 0f, new Vector2(0f, -extra - 0.1f));
             }
+            var visibleHalf = LanguagesDistance * Mathf.Tan(PhoneUi.Fov / 2f * Mathf.Deg2Rad);
+            var chipsX = -(PhoneTalkW + PhoneTalkGap) / 2f;
+            var talk = new Vector2(chipsX + PhoneGlassW / 2f + PhoneTalkGap + PhoneTalkW / 2f, -extra / 2f);
+            return (-visibleHalf + PhoneBottomMargin + glassBottom * s, 0f, chipsX, talk);
+        }
+
+        /// <summary>Set by the app each frame: the hut's door row is showing, and its middle (see <see cref="PlaceButtons.CenterX"/>).</summary>
+        public void SetDoorRow(bool shown, float centerX) { _doorRowShown = shown; _doorRowCenterX = centerX; }
+        bool _doorRowShown;
+        float _doorRowCenterX;
+        Transform _langChipsGroup;
+        (float height, float yaw, float chipsX, Vector2 talk) _langLayout = (float.NaN, 0f, 0f, default);
+
+        /// <summary>Puts the chips where they belong now (the door or inside, on a phone); a change moves them at once.</summary>
+        void LayOutLanguages()
+        {
+            if (_langFollow == null) return;
+            var l = LanguagesLayout(PhoneUi.Active, _doorRowShown, _doorRowCenterX);
+            if (l.Equals(_langLayout)) return;
+            _langLayout = l;
+            _langFollow.Height = l.height; _langFollow.YawOffset = l.yaw;
+            _langChipsGroup.localPosition = new Vector3(l.chipsX, 0f, 0f);
+            if (_talkButton != null) _talkButton.transform.localPosition = new Vector3(l.talk.x, l.talk.y, 0f);
+            if (_langFollow.gameObject.activeInHierarchy) _langFollow.Snap();
         }
 
         /// <summary>
@@ -330,27 +370,29 @@ namespace HypaStories
             root.SetParent(_ui, false);
             _langFollow = root.gameObject.AddComponent<FollowView>();
             _langFollow.Distance = LanguagesDistance;
-            _langFollow.Height = LanguagesHeight;
+            // the glass and its chips move together (beside "Talk with her" inside the hut, on a phone)
+            _langChipsGroup = new GameObject("Chips").transform;
+            _langChipsGroup.SetParent(root, false);
             // on a phone each chip is a finger target, as on the campfire's story list
             var phone = PhoneUi.Active;
             const int perRow = 4;
             float row = phone ? PhoneChipRow : 0.056f;
             float chipW = phone ? 0.16f : 0.112f, chipH = phone ? 0.078f : 0.048f, step = phone ? 0.17f : 0.118f;
-            var rows = (StoryLanguages.All.Length + perRow - 1) / perRow;
-            var extra = (rows - 1) * row;
-            Kit.Glass(root, "Language", new Vector3(0f, -extra / 2f, 0.004f), new Vector2(phone ? 0.78f : 0.56f, (phone ? PhoneGlassH : 0.07f) + extra), 0.035f);
-            Kit.Icon(root, "languages", new Vector3(phone ? -0.36f : -0.25f, -extra / 2f, 0f), phone ? 0.036f : 0.026f, KitTheme.Dim);
+            var extra = Extra(phone);
+            Kit.Glass(_langChipsGroup, "Language", new Vector3(0f, -extra / 2f, 0.004f), new Vector2(phone ? PhoneGlassW : 0.56f, (phone ? PhoneGlassH : 0.07f) + extra), 0.035f);
+            Kit.Icon(_langChipsGroup, "languages", new Vector3(phone ? -0.36f : -0.25f, -extra / 2f, 0f), phone ? 0.036f : 0.026f, KitTheme.Dim);
             for (var i = 0; i < StoryLanguages.All.Length; i++)
             {
                 var lang = StoryLanguages.All[i];
                 var pos = new Vector3((phone ? -0.22f : -0.165f) + i % perRow * step, -i / perRow * row, 0f);
-                var btn = Kit.Button(root, pos, new Vector2(chipW, chipH), lang.Name, null, KitStyle.Ghost, null, null, phone ? 0.022f : 0.017f);
+                var btn = Kit.Button(_langChipsGroup, pos, new Vector2(chipW, chipH), lang.Name, null, KitStyle.Ghost, null, null, phone ? 0.022f : 0.017f);
                 btn.OnPress = () => _pickLanguage?.Invoke(lang);
                 _langChips.Add((lang, btn));
             }
             // talk with her (G10): shown only inside the hut (see TalkUpdate)
             if (_talkView != null)
-                _talkButton = Kit.Button(root, new Vector3(0f, -extra - (phone ? 0.1f : 0.075f), 0f), new Vector2(phone ? 0.32f : 0.26f, phone ? 0.072f : 0.056f), "Talk with her", "mic", KitStyle.Primary, StartTalk, null, phone ? 0.022f : 0.018f);
+                _talkButton = Kit.Button(root, Vector3.zero, new Vector2(phone ? PhoneTalkW : 0.26f, phone ? 0.072f : 0.056f), "Talk with her", "mic", KitStyle.Primary, StartTalk, null, phone ? 0.022f : 0.018f);
+            LayOutLanguages();
             SetLanguage(_lang());
             _langBar = root.gameObject;
             _langBar.SetActive(false);
@@ -508,6 +550,7 @@ namespace HypaStories
             }
             if (!built) { Close(); EndTalkNow(); ShowLanguages(false); return; }
             if (_current >= 0 && dist > HutTrailLayout.HutRadius + 3f) Close(); // you walked away
+            LayOutLanguages();
             ShowLanguages(ViewerDistance(cam.position) < NearMetres && _current < 0 && !Talking);
 
             // the cards: there when you come near, hovering over their places, turned to you
@@ -529,7 +572,8 @@ namespace HypaStories
                 // low over its thing, so it tips up to face you as well as turning (never past 50 degrees)
                 var to = it.Anchor.position - eye;
                 var flat = new Vector2(to.x, to.z).magnitude;
-                to.y = Mathf.Clamp(to.y, -flat * 1.19f, flat * 1.19f);
+                var tilt = CardTiltLimit(PhoneUi.Active);
+                to.y = Mathf.Clamp(to.y, -flat * tilt, flat * tilt);
                 if (flat > 0.1f)
                     it.Anchor.rotation = Quaternion.Slerp(it.Anchor.rotation, Quaternion.LookRotation(to), 1f - Mathf.Exp(-5f * dt));
                 it.Card.Aim(hasRay, ray);

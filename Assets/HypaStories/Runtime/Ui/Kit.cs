@@ -280,6 +280,58 @@ namespace HypaStories
     /// around a little, and glides back in front when you turn more than <see cref="Threshold"/> degrees or move away.
     /// It always faces you and sits <see cref="Height"/> metres relative to eye level.
     /// </summary>
+    /// <summary>
+    /// On a phone, the panels that follow you (<see cref="FollowView"/>) draw on top of the world, as a flat screen's own controls do:
+    /// at arm's length in a headset the world rarely comes between you and a panel, but on a phone the elder standing close, a hut wall
+    /// or a table covered the story cards and chips. Each material gets one copy that skips the depth test; things placed in the world
+    /// (an item card over its shelf, a friend's name tag) keep the original, so they are still hidden behind what is in front of them.
+    /// </summary>
+    public static class OnTop
+    {
+        const int Always = (int)UnityEngine.Rendering.CompareFunction.Always;
+        static readonly int ZTestId = Shader.PropertyToID("_ZTest"), GuiZTestId = Shader.PropertyToID("unity_GUIZTestMode");
+        static readonly Dictionary<Material, Material> _copies = new Dictionary<Material, Material>();
+        static readonly HashSet<Material> _made = new HashSet<Material>();
+
+        /// <summary>The on-top copy of <paramref name="m"/> (made once), or <paramref name="m"/> itself if it is already one.</summary>
+        public static Material Of(Material m)
+        {
+            if (m == null || _made.Contains(m)) return m;
+            if (_copies.TryGetValue(m, out var copy) && copy != null) return copy;
+            copy = new Material(m) { name = m.name + " (on top)" };
+            copy.SetInt(ZTestId, Always);    // the Kit panel, icon, card and picture shaders
+            copy.SetInt(GuiZTestId, Always); // TextMesh Pro
+            _copies[m] = copy;
+            _made.Add(copy);
+            return copy;
+        }
+
+        public static bool IsOnTop(Material m) => m != null && _made.Contains(m);
+
+        /// <summary>Everything drawn under <paramref name="root"/> (shown or not) draws on top of the world.</summary>
+        public static void Apply(Transform root)
+        {
+            foreach (var t in root.GetComponentsInChildren<TMP_Text>(true))
+            {
+                var m = t.fontSharedMaterial;
+                var c = Of(m);
+                if (c != m) t.fontSharedMaterial = c;
+            }
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r.GetComponent<TMP_Text>() != null || r.GetComponent<TMP_SubMesh>() != null) continue; // TextMesh Pro sets its own
+                var ms = r.sharedMaterials;
+                var changed = false;
+                for (var i = 0; i < ms.Length; i++)
+                {
+                    var c = Of(ms[i]);
+                    if (c != ms[i]) { ms[i] = c; changed = true; }
+                }
+                if (changed) r.sharedMaterials = ms;
+            }
+        }
+    }
+
     public sealed class FollowView : MonoBehaviour
     {
         public float Distance = 1.2f, Height = -0.1f, YawOffset, Threshold = 32f, Speed = 3.5f;
@@ -313,10 +365,15 @@ namespace HypaStories
             if (d.sqrMagnitude > 1e-6f) transform.rotation = Quaternion.LookRotation(d.normalized, Vector3.up);
         }
 
+        int _onTopCount = -1;
+
         void LateUpdate()
         {
             // A phone holds the panel in the hand. The same metres need to cover more of the glass than they do in a headset.
             if (PhoneUi.Active) transform.localScale = Vector3.one * PhoneUi.Panel;
+            // ...and on a flat screen a panel that follows you is the screen's own, so nothing in the world (the elder standing close, a
+            // wall, a table) may cover it: drawn on top. Checked again whenever something is added under it.
+            if (PhoneUi.Active && transform.hierarchyCount != _onTopCount) { OnTop.Apply(transform); _onTopCount = transform.hierarchyCount; }
             var h = Head;
             if (h == null) return;
             if (!_placed) { Snap(); return; }

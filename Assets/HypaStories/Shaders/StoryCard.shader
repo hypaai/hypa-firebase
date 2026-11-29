@@ -14,12 +14,14 @@ Shader "HypaStories/StoryCard"
         _Aspect ("Aspect (w/h)", Float) = 0.6667
         _Pointer ("Pointer uv", Vector) = (0.5, 0.35, 0, 0)
         _Picture ("Picture (theme 2)", 2D) = "black" {}
+        // LEqual (4) by default; a phone draws the panels that follow you on top of the world (Always, 8)
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("ZTest", Float) = 4
     }
     SubShader
     {
         Tags { "Queue" = "Transparent" "RenderType" = "Transparent" "IgnoreProjector" = "True" }
         Blend SrcAlpha OneMinusSrcAlpha
-        Cull Off ZWrite Off
+        Cull Off ZWrite Off ZTest [_ZTest]
         Pass
         {
             CGPROGRAM

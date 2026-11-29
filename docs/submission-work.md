@@ -335,5 +335,11 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
   - the circle bar lay across the story cards: on a phone's story list it is two rows, left of the language chips and under the cards;
   - the hut's language chips lay on the door row and, inside, over her and the item cards: under the row, with finger-sized chips;
   - inside the hut the item cards drew through an open story panel: on a phone they step aside while it shows.
-- Checked by rendering the phone layouts (75°, 2000×924) in the editor; not yet on a device. Tests: Unity EditMode 895 of 896 pass
-  (6000.6.8f1; the clay-pot picture size fails on clean `main` too), 6 new `PhoneLayoutTests`.
+  - on a phone the panels that follow you draw on top of the world (`OnTop`, from `FollowView`), as a flat screen's controls do: the
+    village elder standing close covered his own story list. Things placed in the world (item cards, a friend's name tag) still hide
+    behind what is in front of them. The UI shaders gain a `_ZTest` property whose default is the depth test they always had;
+  - on a phone's story list the rejoin bar (now two rows) and the "pick the story" note go beside the cards, where the circle bar goes;
+  - at the hut door the chips are centred under the row (`PlaceButtons.CenterX`: the row reaches further left than right) with a gap;
+    inside, "Talk with her" sits beside them and the pair sits low, under the item cards; the item cards tip up to 80° to face you.
+- Checked by rendering the phone layouts (75°, 2000×924) in the editor; not yet on a device. Tests: Unity EditMode 898 of 899 pass
+  (6000.6.8f1; the clay-pot picture size fails on clean `main` too), 9 new `PhoneLayoutTests`.
