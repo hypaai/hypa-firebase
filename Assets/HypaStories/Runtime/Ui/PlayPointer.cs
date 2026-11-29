@@ -78,6 +78,9 @@ namespace HypaStories
 
         void Mouse(Func<Vector2, bool> ignore)
         {
+            // The touches went without an end. Forget that finger: ids are reused, and the next touch with its id may be
+            // the thumb on the stick.
+            _finger = int.MinValue;
             var down = Input.GetMouseButton(0);
             Position = Input.mousePosition;
             if (down && !Down)

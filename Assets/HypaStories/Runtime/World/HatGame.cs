@@ -67,6 +67,8 @@ namespace HypaStories
         float _yaw = 180f, _holdUntil, _spirit, _eshuLaugh = -1f, _dawn, _nextGulp;
         bool _spinning, _wasPinching;
         readonly PlayPointer _play = new PlayPointer();
+        Vector2 _playAt;   // where the playing finger was last, on the screen
+        bool _hasPlayAt;
         float _prevSlide;
         int _stareAt = -1;
         float? _returnTo; // the hat turning itself back side-on (after a friend sees, at a round's start)
@@ -505,13 +507,17 @@ namespace HypaStories
         void PhoneHands(float dt)
         {
             _play.Update(p => DodoGame.WalkZone(p) || DodoGame.OnPanel());
+            // A press on a control or the walk stick does not move what you hold. With no playing finger down, the cup or
+            // the cowrie keeps its place on the screen, so it comes along when you walk.
+            var live = (_play.Down || _play.Ended) && !_play.Ignored;
+            if (live) { _playAt = _play.Position; _hasPlayAt = true; }
             var cam = Camera.main;
-            if (cam != null && (_play.Down || _play.Ended))
+            if (cam != null && _hasPlayAt)
             {
-                var ray = cam.ScreenPointToRay(_play.Position);
+                var ray = cam.ScreenPointToRay(_playAt);
                 var hold = ray.origin + ray.direction * 0.7f;
                 var slide = Vector3.Dot(hold, cam.transform.right);
-                Track(hold, dt);
+                if (live) Track(hold, dt);
                 if (_play.Began && !_play.Ignored && CanSpin()
                     && (Vector3.Angle(ray.direction, _hat.position - ray.origin) < 32f || Vector3.Distance(hold, _hat.position) < 0.35f))
                 {
@@ -524,7 +530,7 @@ namespace HypaStories
                     _yawLog.Enqueue((Time.time, _yaw));
                     while (_yawLog.Count > 0 && _yawLog.Peek().t < Time.time - 0.3f) _yawLog.Dequeue();
                 }
-                if (_held != null && _play.Down)
+                if (_held != null)
                 {
                     if (_held == _cup) CarryCup(ray, dt);
                     else _held.position = Vector3.Lerp(_held.position, hold, 1f - Mathf.Exp(-20f * dt));
@@ -972,10 +978,11 @@ namespace HypaStories
         void Hud()
         {
             var p = _rules.Phase;
+            var flat = HypaInput.AimsWithMouse(HypaInput.Current); // a finger or a mouse: tap to take, drag or flick to move
             string title, sub;
             switch (p)
             {
-                case HatPhase.Intro: title = "Eshu's hat"; sub = "Pinch the hat and slide your hand to spin it. Show each friend the colour on his badge."; break;
+                case HatPhase.Intro: title = "Eshu's hat"; sub = flat ? "Drag the hat to spin it. Show each friend the colour on his badge." : "Pinch the hat and slide your hand to spin it. Show each friend the colour on his badge."; break;
                 case HatPhase.Round:
                     title = $"Round {_rules.Round + 1} of {HatRules.Rounds}";
                     var l = _rules.Listener;
@@ -989,9 +996,9 @@ namespace HypaStories
                     break;
                 case HatPhase.Fight: title = "They're fighting!"; sub = "The quarrel boiled over. Eshu laughs. Try the round again."; break;
                 case HatPhase.Swap: title = "Eshu's trick"; sub = "The friends swap sides of the road. Watch the badges."; break;
-                case HatPhase.Cup: title = "One cup"; sub = "Pinch the calabash and set it on the post, under the hat."; break;
+                case HatPhase.Cup: title = "One cup"; sub = flat ? "Tap the calabash, then drag it onto the post, under the hat." : "Pinch the calabash and set it on the post, under the hat."; break;
                 case HatPhase.Drink: title = "Drink"; sub = "They bend and drink from the one cup, with both hands."; break;
-                case HatPhase.Offering: title = "For Eshu"; sub = "Pinch the cowrie and flick it into the bowl at the crossroads."; break;
+                case HatPhase.Offering: title = "For Eshu"; sub = flat ? "Tap the cowrie, then flick it toward the bowl at the crossroads." : "Pinch the cowrie and flick it into the bowl at the crossroads."; break;
                 default: title = "Both sides seen"; sub = "Two friends, one road, one cup. Eshu laughs, softly."; break;
             }
             _title.text = title; _sub.text = sub;

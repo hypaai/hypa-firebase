@@ -378,6 +378,8 @@ namespace HypaStories
         Ray _phoneStartRay;
         bool _phoneHasRay;
         readonly PlayPointer _play = new PlayPointer();
+        Vector2 _playAt;   // where the playing finger was last, on the screen
+        bool _hasPlayAt;
 
         /// <summary>A finger that barely moved. A drag that looks around is longer than this, so it does not pick up a stone.</summary>
         public const float PhoneTapPx = 28f;
@@ -399,16 +401,23 @@ namespace HypaStories
 
         void PhoneHands()
         {
-            // The walk stick is its own finger. The stone follows the other one, and stays put while only the thumb is down.
+            // The walk stick is its own finger. The stone follows the other one. With no playing finger down it keeps its
+            // place on the screen, so it comes along when you walk instead of hanging where you last touched.
             _play.Update(p => WalkZone(p) || OnPanel());
+            if ((_play.Down || _play.Ended) && !_play.Ignored) { _playAt = _play.Position; _hasPlayAt = true; }
             var cam = Camera.main;
-            if (_play.Down && cam != null)
+            if (cam != null && _hasPlayAt)
             {
-                var ray = cam.ScreenPointToRay(_play.Position);
+                var ray = cam.ScreenPointToRay(_playAt);
                 var hold = ray.origin + ray.direction * 0.7f;
                 _lastHold = hold;
                 if (_held != null && _held.S == StoneState.Held) _held.T.position = hold;
-                if (_play.Began) { _phoneStart = _play.Start; _phoneStartRay = ray; _phoneHasRay = true; }
+            }
+            if (_play.Began && !_play.Ignored && cam != null)
+            {
+                _phoneStart = _play.Start;
+                _phoneStartRay = cam.ScreenPointToRay(_play.Start);
+                _phoneHasRay = true;
             }
             if (_play.Ended && !_play.Ignored)
             {
