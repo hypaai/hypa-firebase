@@ -62,6 +62,21 @@ namespace HypaFirebase.Tests
 
         // ---------- create ----------
 
+        [Test] public void SharedAudioTheRulesRefuse_IsReportedAsAudioRefused_SoTheDeviceSpeaksForItself()
+        {
+            var code = Run(_room.CreateAsync("s1", "yo", Ada));
+            _db.RefusedPaths.Add("rooms/" + code + "/audio"); // the live rules before audio/audioIndex are deployed (covers audioIndex)
+            var list = Assert.Throws<RoomException>(() => Run(_room.ListAudioAsync()));
+            Assert.AreEqual(RoomError.AudioRefused, list.Error);
+            var get = Assert.Throws<RoomException>(() => Run(_room.GetAudioAsync("0123456789abcdef0123")));
+            Assert.AreEqual(RoomError.AudioRefused, get.Error);
+            var put = Assert.Throws<RoomException>(() => Run(_room.PublishAudioAsync(new RoomAudio
+            {
+                key = "0123456789abcdef0123", lang = "yo", mime = "audio/wav", bytes = 4, data = "AAAA",
+            })));
+            Assert.AreEqual(RoomError.AudioRefused, put.Error);
+        }
+
         [Test] public void Create_AsAWorkingPlayer_IsThePlayer_AndRecordsNoLink()
         {
             var code = Run(_room.CreateAsync("s1", "yo", Ada));

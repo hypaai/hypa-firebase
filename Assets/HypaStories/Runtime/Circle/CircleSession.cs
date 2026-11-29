@@ -343,6 +343,15 @@ namespace HypaStories
             return holder;
         }
 
+        /// <summary>
+        /// One question at a time. True while another player's question is on: their hand has the turn, or their answer is still being
+        /// spoken here (<paramref name="othersAnswerOn"/>). The Ask button is then disabled, so the room never asks Hypa twice.
+        /// </summary>
+        public static bool AskLocked(string turn, string uid, bool othersAnswerOn) => (turn != null && turn != uid) || othersAnswerOn;
+
+        /// <summary><see cref="AskLocked"/> for this device now.</summary>
+        public bool AskLockedNow(bool othersAnswerOn) => _room.Code != null && AskLocked(Turn, Uid, othersAnswerOn);
+
         /// <summary>Raise a hand / tap Ask. False when another player's question is on (the turn is locked) or you are not in a room.</summary>
         public bool RequestAsk()
         {
@@ -476,7 +485,8 @@ namespace HypaStories
         async Task SpeakAfter(Task previous, string text, CancellationToken ct)
         {
             if (_speech == null) return;
-            var prepared = _speech.PrepareAsync(text, _language(), ct); // fetched now, played in turn
+            // the asker's device makes this sentence's speech and shares it: take their clip, so both players hear one voice
+            var prepared = _speech is ISharedSpeech shared ? shared.PrepareSharedAsync(text, _language(), ct) : _speech.PrepareAsync(text, _language(), ct); // fetched now, played in turn
             try { await previous; } catch { /* an earlier sentence failing never blocks this one */ }
             try
             {

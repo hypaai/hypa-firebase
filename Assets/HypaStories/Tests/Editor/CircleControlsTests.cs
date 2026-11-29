@@ -13,7 +13,7 @@ namespace HypaStories.Tests
     {
         GameObject _ui;
         PlayerView _player;
-        int _prev, _pause, _next, _blocked;
+        int _prev, _pause, _next, _blocked, _asked;
 
         [SetUp] public void SetUp()
         {
@@ -22,8 +22,8 @@ namespace HypaStories.Tests
             assets.icons = new Texture2D[0];
             Kit.Init(assets);
             _ui = new GameObject("UI");
-            _prev = _pause = _next = _blocked = 0;
-            _player = new PlayerView(_ui.transform, () => _prev++, () => _pause++, () => _next++, null, () => { }, () => { }, () => { }, q => { });
+            _prev = _pause = _next = _blocked = _asked = 0;
+            _player = new PlayerView(_ui.transform, () => _prev++, () => _pause++, () => _next++, null, () => _asked++, () => { }, () => { }, q => { });
             _player.SetTransportBlocked(() => _blocked++);
         }
 
@@ -61,6 +61,44 @@ namespace HypaStories.Tests
             foreach (var b in buttons) Pinch(b);
             Assert.AreEqual(0, _blocked);
             Assert.AreEqual(3, _prev + _pause + _next);
+        }
+
+        [Test] public void TheAskButton_IsDisabledWhileAFriendAsks_AndATapSaysWhy_InsteadOfAsking()
+        {
+            var busy = 0;
+            _player.SetAskBlocked(() => busy++);
+            var ask = Array.Find(_ui.GetComponentsInChildren<KitButton>(true), b => b.Label != null && b.Label.text == "Ask");
+            Assert.IsNotNull(ask);
+            Assert.IsTrue(_player.AskEnabled);
+
+            _player.SetAskEnabled(false);
+            Assert.IsFalse(_player.AskEnabled);
+            Pinch(ask);
+            Assert.AreEqual(1, busy, "the tap says who is asking");
+            Assert.AreEqual(0, _asked, "and asks nothing");
+
+            _player.SetAskEnabled(true);
+            Pinch(ask);
+            Assert.AreEqual(1, busy, "enabled again: no tooltip");
+            Assert.AreEqual(1, _asked, "and it asks");
+        }
+
+        [Test] public void AFriendsAnswerBeingSpoken_CanBeSkippedHere_ButWhileTheyAreAskingThereIsNothingToSkip()
+        {
+            _player.ShowOthersQuestion("Ada", answering: false);
+            Assert.IsFalse(_player.OthersAnswering);
+            Assert.IsNotNull(Array.Find(_ui.GetComponentsInChildren<KitButton>(true), b => b.Label != null && b.Label.text == "Ask"));
+
+            _player.ShowOthersQuestion("Ada", answering: true);
+            Assert.IsTrue(_player.OthersAnswering);
+            var skip = Array.Find(_ui.GetComponentsInChildren<KitButton>(true), b => b.Label != null && b.Label.text == "Skip");
+            Assert.IsNotNull(skip, "the corner button reads Skip while their answer is spoken");
+            Pinch(skip);
+            Assert.AreEqual(1, _asked, "a tap reaches the app (which skips the sentence being said)");
+
+            _player.EndOthersQuestion();
+            Assert.IsFalse(_player.OthersAnswering);
+            Assert.IsNotNull(Array.Find(_ui.GetComponentsInChildren<KitButton>(true), b => b.Label != null && b.Label.text == "Ask"), "and back to Ask");
         }
 
         [Test] public void TheTooltip_ShowsAndClears()

@@ -172,6 +172,7 @@ export async function set(r, value) {
   if (fake.hangApps.has(r.app)) { fake.writes.push([r.app, r.path, value, "pending"]); return never(); }
   check(r);
   if (/^rooms\/[A-Z]{5}$/.test(r.path) && at(r.path) != null) throw err("PERMISSION_DENIED", "permission_denied: the room exists");
+  if (/^rooms\/[A-Z]{5}\/audio(Index)?\/[0-9a-f]{20}$/.test(r.path) && at(r.path) != null) throw err("PERMISSION_DENIED", "permission_denied: a shared clip is never rewritten");
   fake.writes.push([r.app, r.path, value]);
   put(r.path, fill(value));
 }

@@ -126,6 +126,8 @@ rooms/{code}/clock           { lineIndex, startedAtServerMs, paused }          /
 rooms/{code}/players/{uid}   { name, platform, seat: 0|1, online, handUp, lastSeen? } // onDisconnect → online = false
 rooms/{code}/poses/{uid}     { h: [x,y,z,qx,qy,qz,qw], l: [...], r: [...], t } // ≤ 10 Hz, head + hands; an untracked hand is left out
 rooms/{code}/answers/{n}     { uid, q, i, text, last? }                         // one sentence of an answer; n counts up from 0
+rooms/{code}/audio/{key}     { uid, lang, mime, model, voice, sampleRate, bytes, at, data }  // one spoken line, base64; written once
+rooms/{code}/audioIndex/{key} { uid, lang, mime, model, voice, sampleRate, bytes, at }       // the same without the audio: a cheap listing
 rooms/{code}/game/{uid}      { startedAt, finishedMs, score }
 circleLinks/{circleUid}      { account?, accountType, reason, platform, at }    // a circle identity's account; server-read only
 ```
@@ -202,8 +204,9 @@ circleLinks/{circleUid}      { account?, accountType, reason, platform, at }    
 
 **Answers.** The player whose hand is up asks; their device answers (G05) and writes the answer a sentence at a time as the
 sentences come, so the other player starts to hear it after the first one, not after the whole answer. `n` is a count through
-the room, `q` the question number and `i` the sentence's place in it. Each device speaks the text itself. Only sentences added
-after you joined reach you (`IRoomSync.AnswerReceived`), and the sender is not sent their own.
+the room, `q` the question number and `i` the sentence's place in it. The text goes through the room so the other player can show it;
+the speech does not: the asker's device asks Hypa for each sentence and shares the clip (**Shared voice**, below), and the other
+device plays that clip. Only sentences added after you joined reach you (`IRoomSync.AnswerReceived`), and the sender is not sent their own.
 
 - Picking `n`: one more than the highest `n` in the room, read on joining (older sentences are read for this, not raised). If the
   write is refused because that `n` is taken, try the next. Listeners order by `n` as a number and allow gaps.
@@ -211,6 +214,28 @@ after you joined reach you (`IRoomSync.AnswerReceived`), and the sender is not s
 - Both players raising a hand at once: the clients take the lower seat's question, and the other device lowers its hand. The
   rules do not decide this: they let any player whose hand is up write a sentence. That is enough for two cooperative clients;
   P06 can move the turn into the host-written `clock` if it needs the server to enforce it.
+
+**Shared voice.** Both players must hear one voice, so a spoken line is asked of Hypa text-to-speech once and the clip goes through
+the room (`IRoomSync.PublishAudioAsync`, `ListAudioAsync`, `GetAudioAsync`; `VoiceShare` and `StoryVoice` in Stories):
+
+- The key is `RoomAudioKey.For(language, text)`: the same line is the same key on every device, whoever is host. The audio goes to
+  `audio/{key}` first, then its details to `audioIndex/{key}`, so a listed clip is always there. Both are write-once in the rules (the
+  first clip stays; a refusal because the key exists means another device published the same line first). At most
+  `RoomAudioKey.MaxDataLength` (10,000,000) base64 characters: the JS SDK refuses a string over 10,485,760 bytes. Only players in the room read or write.
+- The host asks Hypa for the story's lines and publishes each before it announces the line (it holds the line for at most 6 s while the
+  clip uploads; a slower upload carries on in the background). A guest never asks Hypa for them: it asks ahead, waits, and plays the clip.
+  The asker asks Hypa for their answer's sentences and publishes them; the other device plays those clips. The fixed lines (fillers,
+  "Now, where was I…") are published by the host when the story opens, so a guest who asks uses the same recordings.
+- Looking for a clip is one `ListAudioAsync` every 350 ms (1.2 s after 15 empty looks) for all clips awaited, then a `GetAudioAsync` of each
+  that appeared. No stream of its own; a dropped connection is the next look.
+- The clips carry the model and voice that spoke. A device that has to speak a language asks for that voice first (the earliest clip in the
+  room, so every device agrees), so a host that takes over mid-story keeps the voice, and a line is a room clip it already has is taken, not asked again.
+- If a clip has not come, the device asks Hypa itself, in the room's voice, rather than lose the line: after 8 s for a story line, 40 s for
+  another player's answer (their device is still asking Hypa). If the clip lands first, it is the one played. A clip the room refuses is
+  logged once and the line still plays on the device that made it. If nothing was ever shared there is no room voice to follow, and that
+  device uses its own.
+- One question at a time: while another player's hand has the turn, or their answer is still being spoken here, the Ask button is
+  disabled (`CircleSession.AskLocked`), so Hypa is not asked twice. A tap on it says who is asking.
 
 **Game race (G11).** `game/{uid}` is one player's result for the current round of the story's game:
 
