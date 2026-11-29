@@ -679,6 +679,30 @@ describe("story results", () => {
     release();
   });
 
+  it("a save the server rejects is dropped so a later save still arrives", async () => {
+    fake.txReject = { "users/player/stories/bad": "permission-denied" };
+    const c = await bridge();
+    await c("saveStory", { storyId: "bad", finished: true, bestGameScore: 10, gamePlays: 1, updatedAt: 1 });
+    await c("saveStory", { storyId: "ok", finished: true, bestGameScore: 40, gamePlays: 1, updatedAt: 2 });
+    assert.equal(fake.docs["users/player/stories/bad"], undefined);
+    assert.equal(fake.docs["users/player/stories/ok"].bestGameScore, 40);
+    assert.equal(stored.size, 0, "the rejected save is dropped and the later one is acknowledged");
+  });
+
+  it("an account change during a send keeps that save", async () => {
+    let release;
+    fake.txHold = new Promise((r) => { release = r; });
+    const c = await bridge();
+    const pending = c("saveStory", { storyId: "s", finished: true, bestGameScore: 70, gamePlays: 1, updatedAt: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    fake.auths["[DEFAULT]"].currentUser = { uid: "other-account", isAnonymous: false, getIdToken: async () => "t" };
+    fake.txReject = { "users/player/stories/s": "permission-denied" };
+    release();
+    await pending;
+    assert.equal(fake.docs["users/player/stories/s"], undefined);
+    assert.equal(stored.size, 1, "the save stays until this account signs in again");
+  });
+
   it("a save that arrives while another is sending is sent too", async () => {
     let release;
     fake.txHold = new Promise((r) => { release = r; });

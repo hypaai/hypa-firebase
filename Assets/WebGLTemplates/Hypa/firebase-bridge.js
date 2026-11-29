@@ -938,8 +938,15 @@ async function sendPending() {
       });
       acknowledgeStory(id);
     } catch (e) {
-      if (e.code !== "unavailable") console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
-      return false; // retain the entry on failure, including an account switch during the send
+      // Offline, or the account changed while this save was in flight: keep it and stop this pass.
+      // Any other rejection is permanent. Drop it, or it stays first in line and blocks every later save.
+      const switched = auth.currentUser?.uid !== uid;
+      if (e.code === "unavailable" || switched) {
+        if (switched) console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
+        return false;
+      }
+      console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
+      acknowledgeStory(id);
     }
   }
   return true;
@@ -949,10 +956,11 @@ function flushStories() {
   loadPending();
   if (flushing) { flushAgain = true; return flushing; }
   flushing = (async () => {
-    // A result saved while a send is in flight is not in that send. Loop until the queue caught up, or the network is down.
+    // A result saved while a send is in flight is not in that send. Loop until the queue caught up.
+    // An offline or account-switch stop ends the pass, unless a save arrived during it.
     do {
       flushAgain = false;
-      if (!await sendPending()) return;
+      if (!await sendPending() && !flushAgain) return;
     } while (flushAgain && pendingStories.size);
   })().finally(() => { flushing = null; });
   return flushing;
