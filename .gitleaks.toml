@@ -1,0 +1,14 @@
+# Gitleaks settings for the security workflow (.github/workflows/security.yml).
+# Every default rule stays on. Only the exact test fixtures below are allowed.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Story Circle shared-audio test fixtures: made-up clip keys (RoomAudioKey is 20 hex characters), not credentials"
+# Matched against the detected value only, and only as the whole value, so a real key that merely contains these characters is still caught.
+regexTarget = "secret"
+regexes = [
+  '''^0123456789abcdef0123$''',
+  '''^fedcba9876543210fedc$''',
+]

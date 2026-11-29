@@ -180,6 +180,45 @@ namespace HypaCore.Hybrid.Web
             });
         }
 
+        public Task PublishAudioAsync(RoomAudio audio)
+        {
+            RequireRoom();
+            RoomAudioKey.Require(audio);
+            var clip = RoomAudioJson.Write(audio, true);
+            clip["key"] = audio.key;
+            return AudioCall("roomAudioPut", new JObject { ["audio"] = clip });
+        }
+
+        /// <summary>A shared-audio call; a refusal by the database becomes <see cref="RoomError.AudioRefused"/>.</summary>
+        static async Task<JToken> AudioCall(string method, JObject args = null)
+        {
+            try { return await WebBridge.CallAsync(method, args); }
+            catch (WebBridgeException e) when (Denied(e))
+            {
+                throw new RoomException(RoomError.AudioRefused, "The room does not accept shared audio (" + e.Code + ").");
+            }
+        }
+
+        static bool Denied(WebBridgeException e)
+            => string.Equals(e.Code, "denied", StringComparison.OrdinalIgnoreCase)
+               || (e.Code ?? "").IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0
+               || (e.Message ?? "").IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        public async Task<IReadOnlyDictionary<string, RoomAudio>> ListAudioAsync()
+        {
+            RequireRoom();
+            return RoomAudioJson.ReadAll((await AudioCall("roomAudioList"))?["clips"]);
+        }
+
+        public async Task<RoomAudio> GetAudioAsync(string key)
+        {
+            RequireRoom();
+            if (!RoomAudioKey.Valid(key)) return null;
+            var clip = (await AudioCall("roomAudioGet", new JObject { ["key"] = key }))?["clip"];
+            var audio = RoomAudioJson.Read(key, clip);
+            return audio != null && !string.IsNullOrEmpty(audio.data) ? audio : null;
+        }
+
         void RequireRoom() { if (Code == null) throw new RoomException(RoomError.NotInRoom, "Not in a room."); }
         void RequireHost() { RequireRoom(); if (!IsHost) throw new RoomException(RoomError.NotHost, "Only the host can do that."); }
 

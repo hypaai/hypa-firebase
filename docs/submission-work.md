@@ -322,3 +322,48 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
 - Your character and Story Circle are only on the Home card. The campfire row is Gather round and the places.
 - On a phone a lifted finger leaves the pointer where the touch ended, so the next control in that spot (a language chip under Gather round, or Done in Ask's place) stayed lit, and the first tap there could be taken as a look. A resting finger no longer aims, and a tap is judged from where that finger went down, with the pointer's own reach. The pointer updates before the Dodo, hat and drum games on a phone and on the web, so a press on a button is not also a grab or a strike. Quest keeps the unset order, so the pointer still reads the hand the same frame Meta refreshes it. A finger that just landed takes the aim from a thumb already on the walk stick, and that thumb does not take it back when the finger lifts. A desktop cursor still lights a control it is resting on.
 - On Android (the flat build), iOS, and the web app in a phone or tablet browser, `PhoneUi` sets the camera to 75° (the shell camera is 90°) and scales each head-locked panel up. Doing both a much narrower camera and the scale pushed the lower controls off the screen, so the camera stays at 75° and the panels that sit below eye level move up. The buttons named above are also larger, with the gaps widened so they do not sit on each other. The Home card stays within the view. The story list rises instead: the cards sit above the middle of the screen and the pager, language chips, Back and sound below it, clear of the cards' Begin buttons, and the list turns in from 25° to 12° so its right edge stays on a 4:3 tablet. Placement was worked out from the panel sizes; it is not yet checked on a device. The web check is the page viewport plus a finger as the pointer, so an iPad that claims to be a desktop still gets the larger controls, and a mouse in a narrow desktop window does not. Pinch-to-zoom was left out: a drag already looks around, and a second gesture is easy to get stuck in. In the Dodo game on that same flat screen, a drag that looks around or a thumb on the walk stick no longer picks up or throws a stone. A short tap near the slab picks up a cool stone, and a flick toward the fire throws it in. A short tap toward the fire picks up a red-hot stone, and a flick toward Dodo throws it at him. A headset still pinches and flicks. A mouse on the web taps and flicks the same way. A thumb on the walk stick is not the throwing finger, and a short tap puts a held stone back. The hat game follows the same rule: a look or the stick does not take the cup, and the view stays still while the hat spins. A held stone, cup or cowrie stays at the same place on the screen while you walk, and a press on a button does not move it. On a phone or with a mouse, the hat game's hints say tap, drag and flick instead of pinch. On a phone, each pager dot keeps its own tap box, one spacing wide and 2 cm deep, so the selected dot does not cover the dots beside it and a tap on a language chip does not hit a dot. A headset keeps the dot's own box. Dodo's roar is heard on a phone: the microphone is asked for when the game starts, and it stays shut except while Dodo is waiting for "I am!", and on a phone the roar plays all around, a little higher, so the speaker can make it. A headset and a desktop keep the deep roar at Dodo's head. Saying "I am!" has the same limit on a headset and a phone, shown as the seconds left (rounded up), and letting that time run out costs a life. Leaving the game puts you back at the story seat, in earshot of the storyteller, and the phone is taken back out of its call so the storyteller's voice is not cancelled.
+
+## Story Circle: one voice, one Ask at a time
+
+- Both players now hear the same voice. Each device used to ask Hypa for every line on its own, and Auto could pick a different voice on
+  each. Now the host asks once per line and shares the clip through the room (`audio/{key}`, `audioIndex/{key}`; `IRoomSync` gains
+  `PublishAudioAsync`, `ListAudioAsync`, `GetAudioAsync` in the Fake, web bridge and REST clients); the guest plays it. The asker does the
+  same for an answer's sentences. `VoiceShare` and `StoryVoice` carry it; `docs/contracts.md` section 4 ("Shared voice") has the rules.
+- It holds in odd conditions: the host's line waits (at most 6 s) for its clip to reach the room; a host that takes over mid-story takes the
+  clips the room already has and keeps its voice; a clip that does not arrive in 8 s (40 s for an answer) is spoken by the device itself
+  in the room's voice; a guest with no Hypa proxy still plays the host's clips; a failed share never stops the line.
+- Only one question at a time: while another player's question is on, the Ask button is dimmed for everyone else and a tap says who is
+  asking (`CircleSession.AskLocked`), so Hypa is never asked twice for the same moment.
+- Rules: `audio` and `audioIndex` are write-once and read only by players in the room.
+  **Not deployed**; deploying them is the owner's call.
+- Tests (6000.6.8f1, run locally): Unity EditMode 924 of 925 pass; the one failure (`HutItemsTests`, a clay-pot picture size) fails the same
+  way on clean `main`. 22 new `SharedVoiceTests`, 3 new tests on Ask and the room's `AskLocked`. Bridge tests 69/69 (6 new); database rules
+  36/36 in the emulator (4 new). Not built or played on a device or in a WebGL build.
+
+## Story Circle: the friend plays far off, and a friend's answer can be skipped
+
+- During a race the other player's figure no longer stays seated at the fire: it stands up and walks where that player walks, facing where
+  they face, on the far side of the camp (`CirclePeer.SetPlaying`, `GameFloor`; nearer in your own room), so you see them playing their
+  own copy of the game from afar. When the race is over it sits back on its log. It walks to its place rather than jumping.
+- On a participant's device another player's answer now has a Skip on the corner button (it skips the sentence being said here; before,
+  the button read Ask and did nothing). While they are still asking the button stays dimmed.
+- Tests: `CirclePeerTests` (8), `GuestAsksTests` (3: the participant's question reaches Hypa, is answered and spoken, and the story carries on;
+  the host asks and then the participant asks), 1 on the Skip. Playing a clip to its end can't be checked in a batch-mode edit test, so the
+  shared-voice participant test stops once the answer's sentences are made.
+- **Not found yet:** a participant's question that gets no answer on a real device. The code path works end to end against the fake room
+  (above), so the cause is probably in the live setting (the undeployed `audio` rules, App Check, or the proxy for that account); needs a
+  log from the participant's device.
+
+## Story Circle: the participant hears the storyteller again
+
+- On the participant's device (web, and iOS when the web page hosted) the storyteller fell silent. Two causes: (1) the live database
+  rules have no `audio`/`audioIndex` yet, so every clip the host shared and every look by the participant was refused, and nothing ever
+  came; (2) the participant waited 8 s for the host's clip before asking Hypa itself, but each new line from the host restarts the
+  participant's line (`FollowTo` → `Seek`), which also cancelled that wait. A line is shorter than 8 s, so the participant never asked
+  Hypa at all.
+- Now the wait and the fallback are one cached task, started when the line is first wanted (it is prefetched ahead), so a restarted
+  line no longer resets it; a dropped wait (a new story, leaving the circle) still asks nothing. A refusal is reported as
+  `RoomError.AudioRefused` by every client (web bridge `denied`, REST 401/403, fake), `VoiceShare.Refused` is set, every waiting line is
+  let go at once, and from then on each device speaks for itself, as before shared voice. With the rules deployed both play one voice.
+- Tests: Unity EditMode 927 of 928 pass (6000.6.8f1; the one failure is the clay-pot picture size that fails on clean `main`); 3 new
+  `SharedVoiceTests`, 1 REST refusal test; bridge tests 70/70 (1 new). Not yet played on a device or in a WebGL build.

@@ -228,6 +228,17 @@ namespace HypaStories
 
         public bool TransportEnabled => _pause.Interactable;
 
+        /// <summary>
+        /// The Ask button, on or off. Off in a Story Circle while another player's question is on: one question at a time, so Hypa is
+        /// never asked twice for the same moment of the story.
+        /// </summary>
+        public void SetAskEnabled(bool enabled) => _ask.Interactable = enabled;
+
+        public bool AskEnabled => _ask.Interactable;
+
+        /// <summary>What a tap on the disabled Ask button does (shows who is asking, with <see cref="ShowTip"/>).</summary>
+        public void SetAskBlocked(Action blocked) => _ask.OnBlocked = blocked;
+
         /// <summary>What a tap on a disabled play/pause or skip does (shows why, with <see cref="ShowTip"/>).</summary>
         public void SetTransportBlocked(Action blocked)
         {
@@ -248,10 +259,12 @@ namespace HypaStories
         {
             var who = string.IsNullOrWhiteSpace(name) ? "Your friend" : name;
             _othersQuestion = true;
+            _othersAnswering = answering;
             SetState(answering ? AskState.Answering : AskState.Thinking, answering ? who + " asked a question" : who + " is asking…");
             _question.text = answering ? "Answering " + who : "Listening to " + who;
             if (!answering) _answer.text = "";
-            if (!_translateOpen) SetCorner("Ask", "mic"); // nothing of theirs to skip from here
+            // their answer being spoken here can be skipped (this device's sentence only); while they are still asking there is nothing to skip
+            if (!_translateOpen) SetCorner(answering ? "Skip" : "Ask", answering ? "skip-forward" : "mic");
         }
 
         /// <summary>The other player's question is over: back to the story.</summary>
@@ -259,12 +272,17 @@ namespace HypaStories
         {
             if (!_othersQuestion) return;
             _othersQuestion = false;
+            _othersAnswering = false;
             SetState(AskState.Idle, "");
             _question.text = "";
             _answer.text = "";
         }
 
         public bool ShowingOthersQuestion => _othersQuestion;
+
+        /// <summary>Another player's answer is being spoken here: the corner button reads Skip and skips the sentence being said.</summary>
+        public bool OthersAnswering => _othersQuestion && _othersAnswering;
+        bool _othersAnswering;
 
         /// <summary>"Pause" / "Resume" / "Replay": the big round button shows pause, play or replay.</summary>
         public void SetPauseLabel(string s)

@@ -16,11 +16,19 @@ namespace HypaStories
     /// Auto's first pick in a language is kept for the rest of the story (<see cref="VoiceLock"/>), so the voice never changes mid-story.
     /// Without a key (or offline) a line is "spoken" silently for about as long as it would take, so the flow and subtitles still run. <see cref="Level"/> drives the
     /// lip sync.
+    /// <para>In a Story Circle (<see cref="Share"/>) a line is asked of Hypa once: the device that needs it first speaks it and puts
+    /// the clip in the room (<see cref="VoiceShare"/>); the other device plays that clip, so both players hear the same voice
+    /// and the same take. A device speaks a line itself only when the clip has not come in time, and then in the room's voice.</para>
     /// </summary>
-    public sealed class StoryVoice : MonoBehaviour, IStorySpeech
+    public sealed class StoryVoice : MonoBehaviour, IStorySpeech, ISharedSpeech
     {
         AudioSource _speech;
-        readonly Dictionary<string, Task<AudioClip>> _cache = new Dictionary<string, Task<AudioClip>>();
+        /// <summary>A line's audio: being spoken here, or <see cref="Received"/> from another device through the room.</summary>
+        sealed class Cached { public Task<AudioClip> Task; public bool Received; }
+        readonly Dictionary<string, Cached> _cache = new Dictionary<string, Cached>();
+        /// <summary>Languages whose room voice has been looked for before this device first spoke in them.</summary>
+        readonly HashSet<string> _roomVoiceLooked = new HashSet<string>();
+        VoiceShare _share;
         /// <summary>When each cached fetch started (only while the debug panel is on).</summary>
         readonly Dictionary<string, double> _started = new Dictionary<string, double>();
         readonly VoiceLock _lock = new VoiceLock();
@@ -34,11 +42,55 @@ namespace HypaStories
         int _playToken;
         /// <summary>The wait before a failed line is asked for again.</summary>
         const int RetryMs = 1500;
+        /// <summary>
+        /// How long a story line from the host may take to come through the room once this device needs it. The host announces a line
+        /// only after it has put its clip in the room, so this is only for a clip that never made it.
+        /// </summary>
+        public const int ReceiveWaitMs = 8000;
+        /// <summary>How long a clip of another player's answer may take: that player's device is still asking Hypa for it (the proxy waits 40 s).</summary>
+        public const int RelayWaitMs = 40000;
+        /// <summary>How long the host holds a line back for its clip to reach the room, so the other device has it when the line starts.</summary>
+        public const int PublishWaitMs = 6000;
+        /// <summary>How long to look at the room for its voice before this device speaks first in a language.</summary>
+        const int RoomVoiceLookMs = 2000;
+
+        /// <summary>Who is asking for a line: this device's own speech, the story's narration, or another player's answer.</summary>
+        enum Use { Own, Narration, Relayed }
+
+        /// <summary>
+        /// The circle this voice is in, or null (alone). Set when a circle is made or joined and cleared when it ends; it drops
+        /// the lines fetched so far, so none is left unshared.
+        /// </summary>
+        public VoiceShare Share
+        {
+            get => _share;
+            set
+            {
+                if (_share == value) return;
+                _share?.CancelWaits();
+                _share = value;
+                _cache.Clear();
+                _roomVoiceLooked.Clear();
+            }
+        }
+
+        /// <summary>True in a circle as a guest: the story's lines are the host's, and this device plays them as they come.</summary>
+        public bool ListensToRoom => _share != null && !_share.Refused && _share.IsGuest;
 
         /// <summary>Loudness of whatever the storyteller is saying, 0..1.</summary>
         public float Level { get; private set; }
         public bool IsSpeaking => _fake || (_speech != null && _speech.isPlaying);
-        public bool TtsAvailable => HypaConfig.Current.HasProxy;
+        public bool TtsAvailable => ForceTts ?? HypaConfig.Current.HasProxy;
+        /// <summary>For tests: stands in for the configured proxy.</summary>
+        public bool? ForceTts { get; set; }
+        /// <summary>For tests: how a speech reply becomes a clip (default <see cref="HypaAudioPlayer.LoadClipAsync"/>).</summary>
+        public Func<HypaSpeech, CancellationToken, Task<AudioClip>> ClipLoader { get; set; }
+        /// <summary>For tests: the waits (default <see cref="HypaAsync.Delay"/>), so a timeout can be fired by hand.</summary>
+        public Func<int, CancellationToken, Task> DelayFn { get; set; }
+        Task Delay(int ms, CancellationToken ct) => (DelayFn ?? HypaAsync.Delay)(ms, ct);
+        Task<AudioClip> Load(HypaSpeech speech) => (ClipLoader ?? HypaAudioPlayer.LoadClipAsync)(speech, _life.Token);
+        /// <summary>For tests: speaks a line in place of a call to the Hypa proxy (text, language label, voice, model).</summary>
+        public Func<string, string, string, string, CancellationToken, Task<HypaSpeech>> SpeakOverride { get; set; }
         /// <summary>The story's voices for a language code, best first (see <see cref="StoryInfo.VoicesFor"/>). Null or empty = Auto.</summary>
         public Func<string, VoiceOption[]> Voices { get; set; }
         /// <summary>Voices Hypa refused by name for a language ("yo|model voice"): not asked again this run.</summary>
@@ -89,12 +141,17 @@ namespace HypaStories
             _cache.Clear();
             _started.Clear();
             _locked.Clear();
+            _roomVoiceLooked.Clear();
+            if (_share != null) { _share.CancelWaits(); _ = _share.RefreshQuietlyAsync(); }
         }
 
-        /// <summary>Warm the cache for a line that will be needed soon (next narration line, filler lines).</summary>
+        /// <summary>
+        /// Warm the cache for a line that will be needed soon (next narration line, filler lines). As a circle's guest this waits for
+        /// the host's clip and never asks Hypa.
+        /// </summary>
         public void Prefetch(string text, StoryLanguage language)
         {
-            if (TtsAvailable && !string.IsNullOrWhiteSpace(text)) _ = Fetch(text, language);
+            if ((TtsAvailable || _share != null) && !string.IsNullOrWhiteSpace(text)) _ = Start(text, language, Use.Narration);
         }
 
         string KeyFor(string text, StoryLanguage language, out VoiceOption[] voices)
@@ -103,26 +160,81 @@ namespace HypaStories
             return voices.FirstOrDefault() + "|" + language.HypaLabel + "|" + text;
         }
 
-        Task<AudioClip> Fetch(string text, StoryLanguage language)
+        static bool Healthy(Task<AudioClip> t) => !t.IsFaulted && !t.IsCanceled && !(t.IsCompleted && t.Result == null);
+
+        /// <summary>
+        /// The line's audio, started if it is not already on its way. A failed fetch, or one that came back with no sound, is asked
+        /// again. In a circle the clip comes from the room when another device makes it: always for another player's answer, as a
+        /// guest for the story's lines, and for any line the room already has (a host that took over mid-story finds what the
+        /// old host said). Otherwise it is spoken here, and shared.
+        /// </summary>
+        Cached Start(string text, StoryLanguage language, Use use)
         {
             var key = KeyFor(text, language, out var voices);
-            // a fetch that failed, or came back with no sound, is asked again
-            if (_cache.TryGetValue(key, out var t) && !t.IsFaulted && !t.IsCanceled && !(t.IsCompleted && t.Result == null)) return t;
+            if (_cache.TryGetValue(key, out var hit) && Healthy(hit.Task)) return hit;
             if (HypaTrace.Enabled) _started[key] = HypaTrace.Now;
-            return _cache[key] = FetchAsync(text, language, voices);
+            // a room that refuses clips (rules not deployed) carries no voice: speak here, as when alone
+            var share = _share != null && !_share.Refused ? _share : null;
+            var sk = RoomAudioKey.For(language.Code, text);
+            var receive = share != null && (use == Use.Relayed || share.Has(sk) || (use == Use.Narration && share.IsGuest));
+            Cached entry;
+            // The wait for the room's clip, and asking Hypa here if it does not come, are one task, cached and started when the line is
+            // first wanted (prefetched ahead). The guest's line is cancelled and asked again each time the host names the next one, so a
+            // fallback that only began once a line was being played never got the chance to speak: the participant heard nothing.
+            if (receive && TtsAvailable) entry = new Cached { Received = true, Task = ReceiveOrSpeakAsync(text, language, voices, share, sk, use) };
+            else if (receive) entry = new Cached { Received = true, Task = ReceiveAsync(share, sk) };
+            else if (!TtsAvailable) entry = new Cached { Task = Task.FromResult<AudioClip>(null) };
+            else entry = new Cached { Task = SpeakAsync(text, language, voices, share, sk, use != Use.Own) };
+            return _cache[key] = entry;
+        }
+
+        /// <summary>The clip another device put in the room, decoded. Waits as long as it takes: the caller decides when to give up.</summary>
+        async Task<AudioClip> ReceiveAsync(VoiceShare share, string sk)
+        {
+            var audio = await share.WaitFor(sk);
+            return await Load(new HypaSpeech
+            {
+                AudioBase64 = audio.data, Mime = audio.mime, SampleRate = audio.sampleRate, Voice = audio.voice, Model = audio.model,
+            });
+        }
+
+        /// <summary>
+        /// The clip another device puts in the room, or, if it has not come within <see cref="ReceiveWaitMs"/> (<see cref="RelayWaitMs"/>
+        /// for another player's answer) or the room refuses clips, the line asked of Hypa here in the room's voice. The room's clip is
+        /// still taken if it lands before this device's own.
+        /// </summary>
+        async Task<AudioClip> ReceiveOrSpeakAsync(string text, StoryLanguage language, VoiceOption[] voices, VoiceShare share, string sk, Use use)
+        {
+            var room = ReceiveAsync(share, sk);
+            using (var stop = CancellationTokenSource.CreateLinkedTokenSource(_life.Token))
+            {
+                var timer = Delay(use == Use.Relayed ? RelayWaitMs : ReceiveWaitMs, stop.Token);
+                var done = await Task.WhenAny(room, timer, share.RefusedTask);
+                stop.Cancel();
+                if (done == room && room.Status == TaskStatus.RanToCompletion && room.Result != null) return room.Result;
+                // the wait was dropped (a new story, the circle left): this line is no longer wanted, so nothing is asked of Hypa
+                if (done == room && room.IsCanceled) throw new OperationCanceledException();
+            }
+            _life.Token.ThrowIfCancellationRequested();
+            if (!share.Refused) Warn($"a shared {language.HypaLabel} line did not arrive in time; speaking it here in the room's voice");
+            var own = SpeakAsync(text, language, voices, share.Refused ? null : share, sk, false);
+            var first = await Task.WhenAny(room, own);
+            if (first == room && room.Status == TaskStatus.RanToCompletion && room.Result != null) return room.Result;
+            return await own;
         }
 
         /// <summary>For the debug panel: where a line's audio is (not asked / fetching for how long / ready / failed).</summary>
         public string CacheState(string text, StoryLanguage language)
         {
-            if (!TtsAvailable) return "no key: silent";
+            if (!TtsAvailable && _share == null) return "no key: silent";
             var key = KeyFor(text, language, out _);
-            if (!_cache.TryGetValue(key, out var t)) return "not asked";
+            if (!_cache.TryGetValue(key, out var entry)) return "not asked";
+            var t = entry.Task;
             var age = _started.TryGetValue(key, out var at) ? $" {HypaTrace.Now - at:0.0}s" : "";
             if (t.IsFaulted) return "failed: " + HypaTrace.Clip(t.Exception?.GetBaseException().Message, 60);
             if (t.IsCanceled) return "cancelled";
             if (!t.IsCompleted) return "fetching" + age;
-            return t.Result == null ? "no audio" : $"ready ({t.Result.length:0.0}s clip)";
+            return t.Result == null ? "no audio" : $"ready ({t.Result.length:0.0}s clip{(entry.Received ? ", from the room" : "")})";
         }
 
         /// <summary>For the debug panel: the story's voices for a language, and what Auto locked.</summary>
@@ -137,9 +249,14 @@ namespace HypaStories
         public string Speaking => _fake ? "silent line (no audio)"
             : _speech != null && _speech.isPlaying && _speech.clip != null ? $"clip {_speech.time:0.0} / {_speech.clip.length:0.0}s" : "quiet";
 
-        async Task<AudioClip> FetchAsync(string text, StoryLanguage language, VoiceOption[] voices)
+        /// <summary>
+        /// Asks Hypa for the line (the only place this voice does), then plays it from the same bytes it shares with the room. In a
+        /// circle the room's voice for the language comes first, so every clip in the circle is in one voice.
+        /// </summary>
+        async Task<AudioClip> SpeakAsync(string text, StoryLanguage language, VoiceOption[] voices, VoiceShare share, string sk, bool awaitShare)
         {
             var label = language.HypaLabel;
+            if (share != null) voices = await RoomVoicesAsync(share, language, voices);
             HypaSpeech speech = null;
             foreach (var voice in voices)
             {
@@ -168,11 +285,67 @@ namespace HypaStories
                 var locked = _lock.PickFor(language.Code);
                 if (locked != null && _locked.Add(language.Code + "|" + locked)) Debug.Log($"Hypa Stories: {label} voice locked to {locked} for this story.");
             }
-            return await HypaAudioPlayer.LoadClipAsync(speech, _life.Token); // main thread: we were called from it
+            var clip = await Load(speech); // main thread: we were called from it
+            if (share != null && clip != null) await ShareAsync(share, sk, language, speech, awaitShare);
+            return clip;
+        }
+
+        /// <summary>
+        /// The voices to try for a line in a circle: the room's voice for the language first (what its clips were spoken in), then the
+        /// story's own. Before this device has spoken in the language it looks at the room once, so a guest that has to speak, or a
+        /// host that took over, joins the voice already in use instead of letting Auto pick another.
+        /// </summary>
+        async Task<VoiceOption[]> RoomVoicesAsync(VoiceShare share, StoryLanguage language, VoiceOption[] own)
+        {
+            var room = share.VoiceFor(language.Code);
+            if (room == null && share.InRoom && _roomVoiceLooked.Add(language.Code))
+            {
+                try { await Within(share.RefreshAsync(), RoomVoiceLookMs); }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception e) { if (HypaTrace.Enabled) HypaTrace.Add("voice", $"couldn't look for the room's voice ({e.GetType().Name})"); }
+                room = share.VoiceFor(language.Code);
+            }
+            return room == null ? own : new[] { room }.Concat(own.Where(v => v.ToString() != room.ToString())).ToArray();
+        }
+
+        /// <summary>
+        /// Puts the clip this device just made in the room, the same bytes it plays. With <paramref name="wait"/> (the story's lines) it
+        /// holds the line back for a moment so the other device has the clip when the line starts; a slow upload goes on in the background.
+        /// A clip that can't be shared is logged once and the line still plays here: the other device then speaks it itself.
+        /// </summary>
+        async Task ShareAsync(VoiceShare share, string sk, StoryLanguage language, HypaSpeech speech, bool wait)
+        {
+            if (!share.InRoom || speech?.AudioBytes == null) return;
+            var publish = PublishAsync(share, sk, language, speech);
+            if (wait) await Within(publish, PublishWaitMs);
+        }
+
+        async Task PublishAsync(VoiceShare share, string sk, StoryLanguage language, HypaSpeech speech)
+        {
+            try
+            {
+                var bytes = speech.AudioBytes;
+                var data = await HypaAudioPlayer.ToBase64Async(speech, bytes, _life.Token);
+                var pick = VoiceLock.Pick(speech);
+                await share.PublishAsync(new RoomAudio
+                {
+                    key = sk, lang = language.Code, mime = string.IsNullOrEmpty(speech.Mime) ? "audio/wav" : speech.Mime,
+                    model = pick?.Model ?? speech.Model ?? "", voice = pick?.Voice ?? speech.Voice ?? "", sampleRate = speech.SampleRate, bytes = bytes.Length, data = data,
+                });
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e) { Warn($"couldn't share a {language.HypaLabel} line with the room ({e.GetType().Name}); the other player's device will speak it itself"); }
+        }
+
+        async Task<bool> Within(Task task, int ms)
+        {
+            if (task.IsCompleted) return true;
+            return await Task.WhenAny(task, Delay(ms, _life.Token)) == task;
         }
 
         Task<HypaSpeech> Speak(string text, string language, string voice, string model)
         {
+            if (SpeakOverride != null) return SpeakOverride(text, language, voice, model, _life.Token);
             HypaProxyClient proxy;
             try { proxy = HypaProxyClient.FromConfig(); }
             catch (ArgumentException e) { throw new HypaException(HypaErrorKind.MissingConfiguration, e.Message); }
@@ -182,14 +355,21 @@ namespace HypaStories
         /// <summary>A line with no audio, "spoken" for about as long as it would take to say.</summary>
         public static SpeechLine Silent(string text) => new SpeechLine { Text = text, Seconds = 0.25f + text.Length * 0.028f };
 
-        public async Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct)
+        /// <summary>A line this device says on its own account (a filler, its player's answer, "Now, where was I…"): spoken here, and shared.</summary>
+        public Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct) => PrepareCoreAsync(text, language, ct, Use.Own);
+
+        /// <summary>A line of the story. As a circle's guest it is the host's clip, played as it arrives; otherwise it is spoken here and shared.</summary>
+        public Task<SpeechLine> PrepareNarrationAsync(string text, StoryLanguage language, CancellationToken ct) => PrepareCoreAsync(text, language, ct, Use.Narration);
+
+        /// <summary>A line another player's device is making (their answer): the clip they share, played as it arrives.</summary>
+        public Task<SpeechLine> PrepareSharedAsync(string text, StoryLanguage language, CancellationToken ct) => PrepareCoreAsync(text, language, ct, Use.Relayed);
+
+        static SpeechLine LineOf(string text, AudioClip clip) => clip != null ? new SpeechLine { Text = text, Clip = clip, Seconds = clip.length } : Silent(text);
+
+        async Task<SpeechLine> PrepareCoreAsync(string text, StoryLanguage language, CancellationToken ct, Use use)
         {
-            if (!TtsAvailable) return Silent(text);
-            try
-            {
-                var clip = await WithCancellation(Fetch(text, language), ct);
-                return clip != null ? new SpeechLine { Text = text, Clip = clip, Seconds = clip.length } : Silent(text);
-            }
+            if (!TtsAvailable && _share == null) return Silent(text);
+            try { return LineOf(text, await AcquireAsync(text, language, use, ct)); }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception first)
             {
@@ -198,9 +378,9 @@ namespace HypaStories
                 // pause, since an instant retry of a busy or rate-limited service fails the same way
                 try
                 {
-                    await HypaAsync.Delay(RetryMs, ct);
-                    var clip = await WithCancellation(Fetch(text, language), ct);
-                    if (clip != null) return new SpeechLine { Text = text, Clip = clip, Seconds = clip.length };
+                    await Delay(RetryMs, ct);
+                    var clip = await AcquireAsync(text, language, use, ct);
+                    if (clip != null) return LineOf(text, clip);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception e) { first = e; }
@@ -208,6 +388,31 @@ namespace HypaStories
                 if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} line SILENT after retry: {first.GetBaseException().Message}");
                 return Silent(text);
             }
+        }
+
+        /// <summary>
+        /// The line's clip. One that comes from the room is waited for (<see cref="ReceiveWaitMs"/> for the story's lines,
+        /// <see cref="RelayWaitMs"/> for another player's answer, which their device is still asking Hypa for). If it has not come by
+        /// then, or could not be played, this device asks for the line itself, in the room's voice, rather than lose it; the room's
+        /// clip is still taken if it lands first. Null: no sound (the line plays silently).
+        /// </summary>
+        async Task<AudioClip> AcquireAsync(string text, StoryLanguage language, Use use, CancellationToken ct)
+        {
+            var entry = Start(text, language, use);
+            if (!entry.Received || TtsAvailable) return await WithCancellation(entry.Task, ct); // the fallback is in the task itself
+            // no Hypa here (no proxy): only the room's clip can be played, and a line it never sends plays silently
+            try
+            {
+                var done = await Task.WhenAny(entry.Task, Delay(use == Use.Relayed ? RelayWaitMs : ReceiveWaitMs, ct));
+                ct.ThrowIfCancellationRequested();
+                if (done == entry.Task) return await entry.Task;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception e) when (!(e is OperationCanceledException))
+            {
+                if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} shared line failed ({e.GetBaseException().Message})");
+            }
+            return null;
         }
 
         void Warn(string message)
