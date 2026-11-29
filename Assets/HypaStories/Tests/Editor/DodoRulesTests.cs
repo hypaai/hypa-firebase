@@ -82,15 +82,13 @@ namespace HypaStories.Tests
             Assert.AreEqual(DodoPhase.Lost, r.Phase, "game over stays over");
         }
 
-        [Test] public void Silence_DodoRoarsAgain_ThenLosesPatience()
+        [Test] public void Silence_CostsALife()
         {
             var r = Heated();
             Run(r, DodoRules.RoarTime + DodoRules.AnswerTime + 0.2f);
-            Assert.AreEqual(DodoPhase.Roar, r.Phase, "first silence: it calls again");
-            Assert.AreEqual(DodoRules.Lives, r.LivesLeft);
-            Run(r, DodoRules.RoarTime + DodoRules.AnswerTime + 0.2f);
-            Assert.AreEqual(DodoPhase.Missed, r.Phase, "second silence: a life");
+            Assert.AreEqual(DodoPhase.Missed, r.Phase, "no answer in time: a life");
             Assert.AreEqual(DodoRules.Lives - 1, r.LivesLeft);
+            Assert.AreEqual(0f, r.AnswerLeft);
         }
 
         [Test] public void AnsweringDuringTheRoar_Counts()

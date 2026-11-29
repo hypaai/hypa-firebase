@@ -55,6 +55,9 @@ namespace HypaStories
         {
             Shouted = false;
             if (Application.isEditor && Input.GetKeyDown(KeyCode.Space)) { Shouted = true; return; }
+            // The microphone stays shut while Dodo is roaring. On a phone an open mic runs echo cancellation, and that
+            // cancellation eats the roar (a long low sound from the speaker) while short sounds still get through.
+            if (_rest > 0f) { _rest -= Time.deltaTime; _loudFor = 0f; if (_clip != null) End(); return; }
             if (_clip == null) { Begin(); return; }
             var pos = Microphone.GetPosition(_device);
             if (pos < 0) return;
@@ -68,7 +71,6 @@ namespace HypaStories
             for (var i = 0; i < n; i++) sum += chunk[i] * chunk[i];
             var rms = Mathf.Sqrt(sum / n);
             Level = Mathf.Min(1f, rms * 6f);
-            if (_rest > 0f) { _rest -= Time.deltaTime; _loudFor = 0f; return; }
             // the room's own level drifts slowly, so a fan or the fire's crackle doesn't count
             _floor = Mathf.Lerp(_floor, Mathf.Min(rms, 0.05f), 1f - Mathf.Exp(-Time.deltaTime * (rms < _floor ? 2f : 0.3f)));
             _loudFor = IsShout(rms, _floor) ? _loudFor + Time.deltaTime : 0f;

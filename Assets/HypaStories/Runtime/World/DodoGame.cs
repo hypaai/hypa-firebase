@@ -301,7 +301,22 @@ namespace HypaStories
         // Dodo's sounds come from Dodo: the roar from its head (deep, full volume), steps from its feet, swallowing from its mouth
         Vector3 DodoHead => _dodo != null && _dodo.Built ? _dodo.Mouth + Vector3.up * 0.3f : _camp.transform.TransformPoint(new Vector3(0f, 2.8f, 5f));
         Vector3 DodoFeet => _dodo != null ? _dodo.transform.position + Vector3.up * 0.2f : _camp.transform.position;
-        void Roar() { _audio.EffectAt("roar", DodoHead, 1f, 0.82f, 12f); _audio.EffectAt("groan", DodoHead, 0.55f, 0.7f, 10f); }
+        void Roar()
+        {
+            _shout.Rest(3.4f); // the clip is about 2.2 s; the mic stays shut for it so a phone does not cancel the roar
+            Call("roar", DodoHead, 1f, 0.82f, 12f);
+            Call("groan", DodoHead, 0.55f, 0.7f, 10f);
+        }
+
+        /// <summary>On a phone the roar is heard all around, and a little higher, so the speaker can make it. A headset keeps it at Dodo.</summary>
+        void Call(string name, Vector3 at, float level, float pitch, float near)
+        {
+#if HYPA_FLAT
+            _audio.EffectAt(name, at, level, Mathf.Max(pitch, 1.2f), near, true);
+#else
+            _audio.EffectAt(name, at, level, pitch, near);
+#endif
+        }
         void Stomp() => _audio.EffectAt("stomp", DodoFeet, 1f, 0.9f, 8f);
 
         /// <summary>You answered Dodo: "I am!"</summary>
@@ -342,7 +357,7 @@ namespace HypaStories
                     break;
                 case DodoPhase.Won:
                     _dodo.Play("Death", 0.15f);
-                    _audio.EffectAt("groan", DodoHead, 1f, 0.8f, 12f);
+                    Call("groan", DodoHead, 1f, 0.8f, 12f);
                     break;
             }
         }
@@ -772,7 +787,12 @@ namespace HypaStories
                         : "Wait until they glow red hot…";
                     break;
                 case DodoPhase.Roar: title = "“Who is able to fight with me?”"; sub = "Answer it!"; break;
-                case DodoPhase.Answer: title = "Say: “I am!”"; sub = _rules.Silences > 0 ? "Louder! It's waiting…" : "Shout it out loud (or pinch the button)."; break;
+                case DodoPhase.Answer:
+                    title = "Say: “I am!”";
+                    sub = flat
+                        ? $"Shout it, or tap the button.  {_rules.AnswerLeft:0} s"
+                        : $"Shout it out loud (or pinch the button).  {_rules.AnswerLeft:0} s";
+                    break;
                 case DodoPhase.Approach: title = "Flick a hot stone at Dodo"; sub = flat ? "Tap toward the fire, then flick toward Dodo." : "Pinch toward the fire, then flick."; break;
                 case DodoPhase.Window: title = flat ? "Flick it at Dodo!" : "Flick it into its mouth!"; sub = $"{_rules.WindowLeft:0.0} s"; break;
                 case DodoPhase.Swallow: title = $"It swallowed it!  {_rules.Hits}/{DodoRules.Stones}"; sub = _rules.Hits < DodoRules.Stones ? "But it is not finished…" : ""; break;

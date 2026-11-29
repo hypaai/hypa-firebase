@@ -205,13 +205,16 @@ namespace HypaStories
         /// A story sound from a spot in the world (Dodo's own mouth, its feet), full volume within <paramref name="near"/> metres
         /// and never ducked under the voice: Dodo's roar must be heard.
         /// </summary>
-        public void EffectAt(string name, Vector3 world, float level = 1f, float pitch = 1f, float near = 10f)
+        public void EffectAt(string name, Vector3 world, float level = 1f, float pitch = 1f, float near = 10f, bool everywhere = false)
         {
             var clip = Clip(name);
             if (clip == null) return;
-            var s = NewSource("Story " + name, transform, 1f);
-            s.transform.position = world;
-            s.minDistance = near; s.maxDistance = 150f; s.rolloffMode = AudioRolloffMode.Logarithmic;
+            var s = NewSource("Story " + name, transform, everywhere ? 0f : 1f);
+            if (!everywhere)
+            {
+                s.transform.position = world;
+                s.minDistance = near; s.maxDistance = 150f; s.rolloffMode = AudioRolloffMode.Logarithmic;
+            }
             s.clip = clip;
             s.pitch = pitch * Rand(0.97f, 1.03f);
             s.volume = Mathf.Clamp01(level) * _master;
