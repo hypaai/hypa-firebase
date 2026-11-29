@@ -36,18 +36,18 @@ namespace HypaStories.Tests
             var half = StoryApp.RejoinBarPhoneH / 2f * PhoneUi.Panel;
             Assert.LessOrEqual(fire.height + half, RowBottomAt(1f) - 0.02f, "under the row");
             Assert.Greater(fire.height - half, -VisibleHalf(1f), "on the screen");
-            Assert.AreEqual(StoryApp.CodeChipPlace(true), StoryApp.RejoinBarPlace(atCamp: false, onList: true), "on the list: the circle bar's place, beside the cards");
+            Assert.AreEqual(StoryApp.BesideListPlace(true), StoryApp.RejoinBarPlace(atCamp: false, onList: true), "on the list: beside the cards");
             var halfWidthDeg = Mathf.Atan(StoryApp.RejoinBarPhoneW / 2f * PhoneUi.Panel) * Mathf.Rad2Deg;
-            Assert.Less(-StoryApp.CodeChipPlace(true).yaw + halfWidthDeg, HalfWidthDeg16x9, "inside a 16:9 phone's width");
+            Assert.Less(-StoryApp.BesideListPlace(true).yaw + halfWidthDeg, HalfWidthDeg16x9, "inside a 16:9 phone's width");
         }
 
         [Test] public void OnAPhone_TheRoomNote_SitsAboveTheBarBesideTheList_NotOnThePager()
         {
             PhoneUi.Override = true;
             var note = StoryApp.RoomNotePlace(onList: true);
-            var chip = StoryApp.CodeChipPlace(true);
+            var chip = StoryApp.BesideListPlace(true);
             Assert.AreEqual(chip.yaw, note.yaw);
-            Assert.Greater(note.height - 0.04f * PhoneUi.Panel, chip.height + StoryApp.CodeChipPhoneH / 2f * PhoneUi.Panel, "above the bar");
+            Assert.Greater(note.height - 0.04f * PhoneUi.Panel, chip.height + StoryApp.RejoinBarPhoneH / 2f * PhoneUi.Panel, "above the bar");
             Assert.Less(note.width, 0.4f, "and wrapped to the bar's width");
             Assert.AreEqual((-0.12f, 0f, 0.7f), StoryApp.RoomNotePlace(onList: false), "elsewhere it keeps its place");
         }
@@ -82,15 +82,37 @@ namespace HypaStories.Tests
             Assert.AreEqual(-left, right, 1e-5f, "the pair is centred");
         }
 
-        [Test] public void OnAPhone_TheCircleBar_StepsBesideTheStoryList_AndKeepsItsPlaceOverAStory()
+        [Test] public void TheCircleBar_SitsInTheTopLeftCornerOfTheScreen_InsideTheSafeArea()
         {
-            PhoneUi.Override = true;
-            var list = StoryApp.CodeChipPlace(onList: true);
-            Assert.Less(list.yaw, -30f, "round to the left, beside the cards");
-            Assert.Less(list.height, -0.1f, "and under them");
-            var halfWidthDeg = Mathf.Atan(StoryApp.CodeChipPhoneW / 2f * PhoneUi.Panel) * Mathf.Rad2Deg;
-            Assert.Less(-list.yaw + halfWidthDeg, HalfWidthDeg16x9, "inside a 16:9 phone's width");
-            Assert.AreEqual((0.17f, 0f), StoryApp.CodeChipPlace(onList: false));
+            var size = new Vector2(StoryApp.CodeChipPhoneW, StoryApp.CodeChipPhoneH);
+            var full = new Rect(0f, 0f, 1f, 1f);
+            var (local, scale) = ScreenCorner.FlatCorner(75f, 19.5f / 9f, full, size, PhoneUi.Panel, 1f);
+            var halfH = Mathf.Tan(37.5f * Mathf.Deg2Rad);
+            var halfW = halfH * 19.5f / 9f;
+            Assert.AreEqual(PhoneUi.Panel, scale, 1e-5f, "a landscape phone has room for it at full size");
+            Assert.Less(local.x, -halfW / 2f, "in the left half");
+            Assert.Greater(local.y, halfH / 2f, "in the top half");
+            Assert.Greater(local.x - size.x * scale / 2f, -halfW, "its left edge on the screen");
+            Assert.Less(local.y + size.y * scale / 2f, halfH, "its top edge on the screen");
+            Assert.AreEqual(1f, local.z);
+
+            // a notch on the left: the safe area starts 6% in, and the bar moves in with it
+            var notch = ScreenCorner.FlatCorner(75f, 19.5f / 9f, new Rect(0.06f, 0f, 0.94f, 1f), size, PhoneUi.Panel, 1f);
+            Assert.Greater(notch.local.x - size.x * notch.scale / 2f, -halfW + 2f * halfW * 0.06f, "clear of the notch");
+        }
+
+        [Test] public void APhoneHeldUpright_KeepsTheCircleBarOnScreen_AndATooWidePanelIsDrawnSmaller()
+        {
+            var halfW = Mathf.Tan(37.5f * Mathf.Deg2Rad) * 9f / 19.5f;
+            var phoneBar = new Vector2(StoryApp.CodeChipPhoneW, StoryApp.CodeChipPhoneH);
+            var (local, scale) = ScreenCorner.FlatCorner(75f, 9f / 19.5f, new Rect(0f, 0f, 1f, 1f), phoneBar, PhoneUi.Panel, 1f);
+            Assert.GreaterOrEqual(local.x - phoneBar.x * scale / 2f, -halfW - 1e-5f);
+            Assert.LessOrEqual(local.x + phoneBar.x * scale / 2f, halfW + 1e-5f, "the two-row bar fits upright, both edges on the screen");
+
+            var wide = new Vector2(StoryApp.CodeChipW, StoryApp.CodeChipH); // the one-row bar, at a phone's scale
+            var w = ScreenCorner.FlatCorner(75f, 9f / 19.5f, new Rect(0f, 0f, 1f, 1f), wide, PhoneUi.Panel, 1f);
+            Assert.Less(w.scale, PhoneUi.Panel, "too wide at full size: drawn smaller");
+            Assert.LessOrEqual(w.local.x + wide.x * w.scale / 2f, halfW + 1e-5f, "and it fits");
         }
 
         [Test] public void OnAPhone_TheItemCards_StepAsideOnlyWhileAStoryPanelShows_AndTipUpFurther()
@@ -134,7 +156,7 @@ namespace HypaStories.Tests
             Assert.AreEqual(0f, CircleView.FollowHeight);
             Assert.AreEqual((0.17f, 0f), StoryApp.RejoinBarPlace(atCamp: true, onList: false));
             Assert.AreEqual((0.17f, 0f), StoryApp.RejoinBarPlace(atCamp: false, onList: true));
-            Assert.AreEqual((0.17f, 0f), StoryApp.CodeChipPlace(onList: true));
+            Assert.AreEqual((0.17f, 0f), StoryApp.BesideListPlace(onList: true));
             Assert.AreEqual((-0.12f, 0f, 0.7f), StoryApp.RoomNotePlace(onList: true));
             var hut = HutVisit.LanguagesLayout(false, atDoor: true, -0.1f);
             Assert.AreEqual(-0.22f, hut.height);

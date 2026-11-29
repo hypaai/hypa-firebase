@@ -388,3 +388,13 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
     inside, "Talk with her" sits beside them and the pair sits low, under the item cards; the item cards tip up to 80° to face you.
 - Checked by rendering the phone layouts (75°, 2000×924) in the editor; not yet on a device. Tests: Unity EditMode 898 of 899 pass
   (6000.6.8f1; the clay-pot picture size fails on clean `main` too), 9 new `PhoneLayoutTests`.
+
+## Story Circle: the circle box sits in the corner
+
+- The circle box (code, Copy code, Copy link, Leave) sat over the story panel, where it crowded the race's standings. It is now pinned to
+  the top-left corner of what you see (`ScreenCorner`): fixed to the screen on a phone and the web (inside the safe area, so clear of a
+  notch; drawn smaller if the phone is held upright and it would not fit), and head-locked at the top left of the view on Quest (28° left,
+  18° up, not at the lens's edge). It draws on top of the world. On a phone it is two rows, elsewhere one.
+- Checked by rendering a phone view in the editor; not yet on a device or on Quest. Tests: Unity EditMode 941 of 942 pass (6000.6.8f1; the
+  clay-pot picture size fails on clean `main` too), 2 new on the corner.
+

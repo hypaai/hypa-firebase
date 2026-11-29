@@ -332,6 +332,68 @@ namespace HypaStories
         }
     }
 
+    /// <summary>
+    /// Pins a panel to the top-left corner of what you see. On a phone or in a browser it is fixed to the screen's corner (inside the
+    /// safe area, clear of a notch), wherever you look. In a headset it is head-locked at the top left of your view, at a comfortable
+    /// angle rather than at the lens's blurry edge. Drawn on top of the world, like a screen's own controls.
+    /// </summary>
+    public sealed class ScreenCorner : MonoBehaviour
+    {
+        /// <summary>The panel's size in its own units, before <see cref="Scale"/>.</summary>
+        public Vector2 Size = new Vector2(0.4f, 0.1f);
+        /// <summary>How far in front of the eyes (m), and how big the panel is drawn (a phone's panels are larger).</summary>
+        public float Distance = 1f, Scale = 1f;
+        /// <summary>In a headset: how far left of and above the middle of your view the panel's middle sits.</summary>
+        public const float HeadsetLeftDeg = 28f, HeadsetUpDeg = 18f;
+        /// <summary>On a screen: the gap kept to the corner, as a share of the view's half height.</summary>
+        public const float Margin = 0.05f;
+
+        int _onTopCount = -1;
+
+        void LateUpdate()
+        {
+            var cam = Camera.main;
+            if (cam != null) Place(cam);
+        }
+
+        public void Place(Camera cam)
+        {
+            var t = cam.transform;
+            if (UnityEngine.XR.XRSettings.isDeviceActive)
+            {
+                var turn = Quaternion.Euler(-HeadsetUpDeg, -HeadsetLeftDeg, 0f);
+                transform.SetPositionAndRotation(t.TransformPoint(turn * Vector3.forward * Distance), t.rotation * turn);
+                transform.localScale = Vector3.one * Scale;
+            }
+            else
+            {
+                var sa = Screen.safeArea;
+                var safe = Screen.width > 0 && Screen.height > 0
+                    ? new Rect(sa.x / Screen.width, sa.y / Screen.height, sa.width / Screen.width, sa.height / Screen.height) : new Rect(0f, 0f, 1f, 1f);
+                var (local, scale) = FlatCorner(cam.fieldOfView, cam.aspect, safe, Size, Scale, Distance);
+                transform.SetPositionAndRotation(t.TransformPoint(local), t.rotation);
+                transform.localScale = Vector3.one * scale;
+            }
+            if (transform.hierarchyCount != _onTopCount) { OnTop.Apply(transform); _onTopCount = transform.hierarchyCount; }
+        }
+
+        /// <summary>
+        /// The panel's middle in the camera's space, and its drawn scale, for the top-left corner of a flat view: <paramref name="vfovDeg"/>
+        /// tall, <paramref name="aspect"/> wide over tall, <paramref name="safe01"/> the safe area (0..1, from the bottom left). A view too
+        /// narrow for the panel (a phone held upright) draws it smaller. Pure, unit tested.
+        /// </summary>
+        public static (Vector3 local, float scale) FlatCorner(float vfovDeg, float aspect, Rect safe01, Vector2 size, float scale, float distance)
+        {
+            var halfH = distance * Mathf.Tan(vfovDeg / 2f * Mathf.Deg2Rad);
+            var halfW = halfH * aspect;
+            float left = -halfW + 2f * halfW * safe01.xMin, right = -halfW + 2f * halfW * safe01.xMax;
+            var top = -halfH + 2f * halfH * safe01.yMax;
+            var m = Margin * halfH;
+            var s = Mathf.Min(scale, Mathf.Max(0.01f, (right - left - 2f * m) / size.x));
+            return (new Vector3(left + m + size.x * s / 2f, top - m - size.y * s / 2f, distance), s);
+        }
+    }
+
     public sealed class FollowView : MonoBehaviour
     {
         public float Distance = 1.2f, Height = -0.1f, YawOffset, Threshold = 32f, Speed = 3.5f;
