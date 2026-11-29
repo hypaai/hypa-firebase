@@ -15,6 +15,7 @@ namespace HypaStories
     public sealed class StoryListView
     {
         const float Arc = 1.3f, StepDeg = 24f;
+        static float DotGap => PhoneUi.Active ? 0.036f : 0.028f;
 
         public readonly Transform Root;
         public readonly KitGroup Chrome;
@@ -22,6 +23,7 @@ namespace HypaStories
         readonly List<StoryCard> _cards = new List<StoryCard>();
         readonly List<StoryCard> _catalog = new List<StoryCard>();
         readonly List<KitPanel> _dots = new List<KitPanel>();
+        readonly List<Transform> _dotHits = new List<Transform>();
         readonly List<(StoryLanguage lang, KitButton btn)> _chips = new List<(StoryLanguage, KitButton)>();
         readonly Action<int> _begin;
         readonly Transform _chrome;
@@ -75,12 +77,15 @@ namespace HypaStories
                 var index = i;
                 var dot = Kit.Panel(_chrome, "Dot", Vector3.zero, new Vector2(0.012f, 0.012f), 0.006f,
                     KitTheme.Dim, KitTheme.Dim, KitTheme.Clear, 12, 0f);
-                var col = dot.gameObject.AddComponent<BoxCollider>();
-                // In the dot's padded scale: a fingertip on a phone, about 2.5 cm on Quest. On a phone the box must stay
-                // thin, or it sticks out toward the camera and a tap on the middle language chips hits a dot instead.
-                col.size = new Vector3(phone ? 1.1f : 0.6f, phone ? 1.1f : 0.6f, phone ? 0.04f : 0.5f);
-                dot.gameObject.AddComponent<PinchTarget>().OnPinch = k => { if (k == PinchKind.Short) Focus(index); };
+                // The mark grows when selected. Its tap box stays a sibling at scale 1, one spacing wide, so neighbours
+                // meet and never cover each other, and the box does not stick out toward the language chips.
+                var hit = new GameObject("Dot hit").transform;
+                hit.SetParent(_chrome, false);
+                var col = hit.gameObject.AddComponent<BoxCollider>();
+                col.size = new Vector3(DotGap, 0.06f, 0.02f);
+                hit.gameObject.AddComponent<PinchTarget>().OnPinch = k => { if (k == PinchKind.Short) Focus(index); };
                 _dots.Add(dot);
+                _dotHits.Add(hit);
             }
 
             // languages: four chips a row, as many rows as it takes. On a phone each chip is a finger target, so the row is taller.
@@ -133,8 +138,12 @@ namespace HypaStories
             foreach (var card in _cards) card.Root.gameObject.SetActive(true);
             for (var i = 0; i < _dots.Count; i++)
             {
-                _dots[i].gameObject.SetActive(i < Count);
-                _dots[i].transform.localPosition = new Vector3((i - (Count - 1) / 2f) * (PhoneUi.Active ? 0.036f : 0.028f), 0f, 0f);
+                var on = i < Count;
+                _dots[i].gameObject.SetActive(on);
+                _dotHits[i].gameObject.SetActive(on);
+                var x = (i - (Count - 1) / 2f) * DotGap;
+                _dots[i].transform.localPosition = new Vector3(x, 0f, 0f);
+                _dotHits[i].localPosition = new Vector3(x, 0f, 0f);
             }
             _pos = _target = 0f;
             Layout(0f, true);
