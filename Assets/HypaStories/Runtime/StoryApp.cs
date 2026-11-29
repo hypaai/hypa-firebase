@@ -1081,7 +1081,8 @@ namespace HypaStories
                 var code = await s.CreateAsync(story.Id, lang.Code, CircleMe());
                 var site = RoomCode.SiteOf(Application.absoluteURL) ?? RoomCode.DefaultSite;
                 Debug.Log($"Hypa Stories: Story Circle {code} ({RoomCode.Link(site, code)}) as {s.Room.Identity}");
-                ShowRoomNote($"Story Circle {code}\nFriends join with this code, or at {RoomCode.Link(site, code)}", 15f);
+                // the circle bar shows the code with Copy code and Copy link; on a phone the same words in a note only crowded it
+                if (!PhoneUi.Active) ShowRoomNote($"Story Circle {code}\nFriends join with this code, or at {RoomCode.Link(site, code)}", 15f);
                 _rejoin.Remember(code, CreatedLocalMs(s), LocalNowMs);
                 ShowCircleCode();
             }
@@ -1251,11 +1252,17 @@ namespace HypaStories
         /// </summary>
         public static (float height, float yaw) CodeChipPlace(bool onList) => PhoneUi.Active && onList ? (-0.3f, -38f) : (0.17f, 0f);
 
+        /// <summary>
+        /// The story list is on screen: not only the list screen, which it still is while a picked story is being made ready ("Gathering
+        /// around the fire…", the list already gone). The bars beside the list on a phone go back to their own places then.
+        /// </summary>
+        bool ListShown => _screen == Screen.List && !_busy && _list != null && _list.Root.gameObject.activeSelf;
+
         /// <summary>Moves the room note when the screen changes (a phone's story list has its own place for it).</summary>
         void UpdateRoomNotePlace()
         {
             if (_roomNoteFollow == null) return;
-            var place = RoomNotePlace(_screen == Screen.List);
+            var place = RoomNotePlace(ListShown);
             if (Mathf.Approximately(_roomNoteFollow.Height, place.height) && Mathf.Approximately(_roomNoteFollow.YawOffset, place.yaw)) return;
             _roomNoteFollow.Height = place.height; _roomNoteFollow.YawOffset = place.yaw;
             _roomNoteText.rectTransform.sizeDelta = new Vector2(place.width, 0.08f);
@@ -1266,7 +1273,7 @@ namespace HypaStories
         void UpdateCodeChipPlace()
         {
             if (_codeFollow == null) return;
-            var place = CodeChipPlace(_screen == Screen.List);
+            var place = CodeChipPlace(ListShown);
             if (Mathf.Approximately(_codeFollow.Height, place.height) && Mathf.Approximately(_codeFollow.YawOffset, place.yaw)) return;
             _codeFollow.Height = place.height; _codeFollow.YawOffset = place.yaw;
             if (_codeFollow.gameObject.activeInHierarchy) _codeFollow.Snap();
@@ -1311,7 +1318,7 @@ namespace HypaStories
             if (_rejoinChip == null) return;
             UpdateCodeChipPlace();
             UpdateRoomNotePlace();
-            var rp = RejoinBarPlace(_screen == Screen.Splash, _screen == Screen.List);
+            var rp = RejoinBarPlace(_screen == Screen.Splash, ListShown);
             if (!Mathf.Approximately(_rejoinFollow.Height, rp.height) || !Mathf.Approximately(_rejoinFollow.YawOffset, rp.yaw))
             {
                 _rejoinFollow.Height = rp.height; _rejoinFollow.YawOffset = rp.yaw;
