@@ -86,6 +86,7 @@ namespace HypaStories
         TMPro.TextMeshPro _roomNoteText;
         int _roomNoteId;
         KitGroup _codeChip;                 // the circle's code, on screen for as long as you are in the circle
+        FollowView _codeFollow;
         TMPro.TextMeshPro _codeChipText;
         KitButton _copyCode, _copyLink;
         int _copiedId;
@@ -96,6 +97,7 @@ namespace HypaStories
         bool _hostResume;
         Coroutine _followHost;
         KitGroup _rejoinChip;
+        FollowView _rejoinFollow;
         TMPro.TextMeshPro _rejoinText;
         bool _rejoinShown;
         static long LocalNowMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -270,26 +272,42 @@ namespace HypaStories
 
             var chip = new GameObject("Circle Code").transform;
             chip.SetParent(_ui, false);
-            Kit.Glass(chip, "Card", Vector3.zero, new Vector2(0.58f, 0.056f));
-            _codeChipText = Kit.Text(chip, "", 0.02f, new Vector3(-0.21f, 0f, 0f), new Vector2(0.14f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 12, false);
-            _copyCode = Kit.Button(chip, new Vector3(-0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy code", null, KitStyle.Primary, () => CopyCircle(false), null, 0.014f);
-            _copyLink = Kit.Button(chip, new Vector3(0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy link", null, KitStyle.Ghost, () => CopyCircle(true), null, 0.014f);
-            // Back keeps you in the circle (the host picks the next story); this is the way out
-            Kit.Button(chip, new Vector3(0.2f, 0f, 0f), new Vector2(0.11f, 0.038f), "Leave", "log-out", KitStyle.Ghost, () => _ = LeaveCircleFromChipAsync(), null, 0.014f);
-            var cf = chip.gameObject.AddComponent<FollowView>();
-            cf.Distance = 1.0f; cf.Height = 0.17f; // above the story panel, clear of the room note below it
+            if (PhoneUi.Active)
+            {
+                // a phone: two rows (the code over its buttons), narrow enough to sit beside the story list, with finger-sized buttons
+                Kit.Glass(chip, "Card", Vector3.zero, new Vector2(CodeChipPhoneW, CodeChipPhoneH));
+                _codeChipText = Kit.Text(chip, "", 0.022f, new Vector3(0f, 0.032f, 0f), new Vector2(0.3f, 0.035f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 12, false);
+                _copyCode = Kit.Button(chip, new Vector3(-0.122f, -0.024f, 0f), new Vector2(0.116f, 0.052f), "Copy code", null, KitStyle.Primary, () => CopyCircle(false), null, 0.016f);
+                _copyLink = Kit.Button(chip, new Vector3(0f, -0.024f, 0f), new Vector2(0.116f, 0.052f), "Copy link", null, KitStyle.Ghost, () => CopyCircle(true), null, 0.016f);
+                Kit.Button(chip, new Vector3(0.122f, -0.024f, 0f), new Vector2(0.116f, 0.052f), "Leave", null, KitStyle.Ghost, () => _ = LeaveCircleFromChipAsync(), null, 0.016f);
+            }
+            else
+            {
+                Kit.Glass(chip, "Card", Vector3.zero, new Vector2(0.58f, 0.056f));
+                _codeChipText = Kit.Text(chip, "", 0.02f, new Vector3(-0.21f, 0f, 0f), new Vector2(0.14f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 12, false);
+                _copyCode = Kit.Button(chip, new Vector3(-0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy code", null, KitStyle.Primary, () => CopyCircle(false), null, 0.014f);
+                _copyLink = Kit.Button(chip, new Vector3(0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy link", null, KitStyle.Ghost, () => CopyCircle(true), null, 0.014f);
+                // Back keeps you in the circle (the host picks the next story); this is the way out
+                Kit.Button(chip, new Vector3(0.2f, 0f, 0f), new Vector2(0.11f, 0.038f), "Leave", "log-out", KitStyle.Ghost, () => _ = LeaveCircleFromChipAsync(), null, 0.014f);
+            }
+            var cf = _codeFollow = chip.gameObject.AddComponent<FollowView>();
+            var place = CodeChipPlace(false);
+            cf.Distance = 1.0f; cf.Height = place.height; cf.YawOffset = place.yaw; // above the story panel, clear of the room note below it
             _codeChip = chip.gameObject.AddComponent<KitGroup>();
             _codeChip.Refresh();
             _codeChip.Set(0f);
 
             var back = new GameObject("Rejoin Circle").transform;
             back.SetParent(_ui, false);
-            Kit.Glass(back, "Card", Vector3.zero, new Vector2(0.44f, 0.056f));
-            _rejoinText = Kit.Text(back, "", 0.018f, new Vector3(-0.13f, 0f, 0f), new Vector2(0.17f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 11, false);
-            Kit.Button(back, new Vector3(0.025f, 0f, 0f), new Vector2(0.12f, 0.038f), "Rejoin", null, KitStyle.Primary, RejoinCircle, null, 0.014f);
-            Kit.Button(back, new Vector3(0.155f, 0f, 0f), new Vector2(0.12f, 0.038f), "No thanks", null, KitStyle.Ghost, () => _rejoin.Clear(), null, 0.014f);
-            var bf = back.gameObject.AddComponent<FollowView>();
-            bf.Distance = 1.0f; bf.Height = 0.17f; // where the circle's code was
+            // on a phone the bar and its buttons are bigger, so a finger can hit them (a headset's pinch ray can hit the small ones)
+            var phoneBar = PhoneUi.Active;
+            float barH = phoneBar ? RejoinBarPhoneH : 0.056f, keyH = phoneBar ? 0.054f : 0.038f, keyEm = phoneBar ? 0.018f : 0.014f;
+            Kit.Glass(back, "Card", Vector3.zero, new Vector2(phoneBar ? 0.5f : 0.44f, barH));
+            _rejoinText = Kit.Text(back, "", phoneBar ? 0.02f : 0.018f, new Vector3(phoneBar ? -0.15f : -0.13f, 0f, 0f), new Vector2(0.17f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 11, false);
+            Kit.Button(back, new Vector3(phoneBar ? 0.03f : 0.025f, 0f, 0f), new Vector2(phoneBar ? 0.14f : 0.12f, keyH), "Rejoin", null, KitStyle.Primary, RejoinCircle, null, keyEm);
+            Kit.Button(back, new Vector3(phoneBar ? 0.18f : 0.155f, 0f, 0f), new Vector2(phoneBar ? 0.14f : 0.12f, keyH), "No thanks", null, KitStyle.Ghost, () => _rejoin.Clear(), null, keyEm);
+            var bf = _rejoinFollow = back.gameObject.AddComponent<FollowView>();
+            bf.Distance = 1.0f; bf.Height = RejoinBarHeight(false); // where the circle's code was
             _rejoinChip = back.gameObject.AddComponent<KitGroup>();
             _rejoinChip.Refresh();
             _rejoinChip.Set(0f);
@@ -1200,10 +1218,52 @@ namespace HypaStories
             _ = JoinCircleAsync(code, rejoin: true);
         }
 
+        /// <summary>The circle bar on a phone: two rows, this wide and tall before the panel scale.</summary>
+        public const float CodeChipPhoneW = 0.38f, CodeChipPhoneH = 0.115f;
+
+        /// <summary>
+        /// Where the circle bar sits, 1 m away: how far above the eyes, and how far round to the left (negative yaw). Above the story
+        /// panel everywhere, except on a phone's story list: the cards fill the middle of the screen there and the bar lay across them,
+        /// so it goes to the open ground left of the language chips, under the cards. Pure, so it is tested.
+        /// </summary>
+        public static (float height, float yaw) CodeChipPlace(bool onList) => PhoneUi.Active && onList ? (-0.3f, -38f) : (0.17f, 0f);
+
+        /// <summary>Moves the circle bar when the screen changes (a phone's story list has its own place for it).</summary>
+        void UpdateCodeChipPlace()
+        {
+            if (_codeFollow == null) return;
+            var place = CodeChipPlace(_screen == Screen.List);
+            if (Mathf.Approximately(_codeFollow.Height, place.height) && Mathf.Approximately(_codeFollow.YawOffset, place.yaw)) return;
+            _codeFollow.Height = place.height; _codeFollow.YawOffset = place.yaw;
+            if (_codeFollow.gameObject.activeInHierarchy) _codeFollow.Snap();
+        }
+
+        /// <summary>The rejoin bar's height on a phone, before the panel scale.</summary>
+        public const float RejoinBarPhoneH = 0.072f;
+        /// <summary>The gap kept between the campfire row and the rejoin bar under it on a phone.</summary>
+        const float RejoinBarGap = 0.03f;
+
+        /// <summary>
+        /// How far above (or below) the eyes the rejoin bar sits, 1 m away. On Quest and a desktop browser: 0.17 m up, where the circle's
+        /// code was. On a phone at the campfire that is where the floating "Hypa Stories" title shows, so the bar went over it; there it
+        /// sits under the Gather round row instead, in the open ground. Pure, so it is tested.
+        /// </summary>
+        public static float RejoinBarHeight(bool atCamp)
+        {
+            if (!PhoneUi.Active || !atCamp) return 0.17f;
+            var s = PhoneUi.Panel;
+            // the row is 0.95 m away and the bar 1 m: bring the row's bottom edge out to the bar's distance so they line up on screen
+            var rowBottom = (SplashView.RowHeight - PlaceButtons.Height / 2f * s) * (1.0f / SplashView.RowDistance);
+            return rowBottom - RejoinBarGap - RejoinBarPhoneH / 2f * s;
+        }
+
         /// <summary>Shows the offer to rejoin on the story list and at home, never during a story or while in a circle.</summary>
         void UpdateRejoinOffer()
         {
             if (_rejoinChip == null) return;
+            UpdateCodeChipPlace();
+            var height = RejoinBarHeight(_screen == Screen.Splash);
+            if (!Mathf.Approximately(_rejoinFollow.Height, height)) { _rejoinFollow.Height = height; if (_rejoinShown) _rejoinFollow.Snap(); }
             var code = _rejoin.Available(LocalNowMs);
             var show = code != null && !InCircle && !_busy && !_rejoining && _screen != Screen.Play && !(_circleView != null && _circleView.Shown);
             if (show == _rejoinShown) return;
@@ -2260,7 +2320,7 @@ namespace HypaStories
             Kit.Text(row, title, 0.02f, new Vector3(0f, 0.058f, 0f), new Vector2(0.5f, 0.03f), KitTheme.Dim);
             buttons(row);
             var f = row.gameObject.AddComponent<FollowView>();
-            f.Distance = 0.95f; f.Height = PhoneUi.Active ? -0.22f : -0.34f;
+            f.Distance = SplashView.RowDistance; f.Height = SplashView.RowHeight; // the same place as the campfire's row
             var g = row.gameObject.AddComponent<KitGroup>();
             g.Refresh();
             g.Set(0f);

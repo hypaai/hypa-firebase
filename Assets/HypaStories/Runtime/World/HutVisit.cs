@@ -294,6 +294,32 @@ namespace HypaStories
             _items.Add(item);
         }
 
+        /// <summary>Whether the item cards step aside: on a phone, while a story is open and its panel shows. Pure, so it is tested.</summary>
+        public static bool CardsStepAside(bool phone, bool telling, bool panelShown) => phone && telling && panelShown;
+
+        /// <summary>The hut's language chips: how far away. On a phone, each chip row and the glass are taller (finger targets).</summary>
+        public const float LanguagesDistance = 1.05f, PhoneChipRow = 0.09f, PhoneGlassH = 0.1f;
+        /// <summary>The gap kept between the door's place row and the language chips under it on a phone.</summary>
+        const float PhoneRowGap = 0.02f;
+
+        /// <summary>
+        /// How far below the eyes the language chips sit. On Quest and a desktop browser: 0.22 m. On a phone the door's place row is
+        /// raised to that same height and every panel is scaled up, so at the door the chips lay on the row, and inside they covered her
+        /// and the item cards. There they go just under where the row is, which is clear ground at the door and inside.
+        /// </summary>
+        public static float LanguagesHeight
+        {
+            get
+            {
+                if (!PhoneUi.Active) return -0.22f;
+                var s = PhoneUi.Panel;
+                // the row is 0.95 m away and the chips farther: bring the row's bottom edge out to their distance so they line up on screen
+                var rowBottom = (SplashView.RowHeight - PlaceButtons.Height / 2f * s) * (LanguagesDistance / SplashView.RowDistance);
+                var glassTop = PhoneGlassH / 2f; // the first chip row is at 0; the glass reaches this far above it
+                return rowBottom - PhoneRowGap - glassTop * s;
+            }
+        }
+
         /// <summary>
         /// The same language chips as the campfire's list, in front of you once you are in the hut. Her stories already have a
         /// script for each one; this is how you pick it here, not only back by the fire.
@@ -303,25 +329,28 @@ namespace HypaStories
             var root = new GameObject("Hut Languages").transform;
             root.SetParent(_ui, false);
             _langFollow = root.gameObject.AddComponent<FollowView>();
-            _langFollow.Distance = 1.05f;
-            _langFollow.Height = -0.22f;
+            _langFollow.Distance = LanguagesDistance;
+            _langFollow.Height = LanguagesHeight;
+            // on a phone each chip is a finger target, as on the campfire's story list
+            var phone = PhoneUi.Active;
             const int perRow = 4;
-            const float row = 0.056f;
+            float row = phone ? PhoneChipRow : 0.056f;
+            float chipW = phone ? 0.16f : 0.112f, chipH = phone ? 0.078f : 0.048f, step = phone ? 0.17f : 0.118f;
             var rows = (StoryLanguages.All.Length + perRow - 1) / perRow;
             var extra = (rows - 1) * row;
-            Kit.Glass(root, "Language", new Vector3(0f, -extra / 2f, 0.004f), new Vector2(0.56f, 0.07f + extra), 0.035f);
-            Kit.Icon(root, "languages", new Vector3(-0.25f, -extra / 2f, 0f), 0.026f, KitTheme.Dim);
+            Kit.Glass(root, "Language", new Vector3(0f, -extra / 2f, 0.004f), new Vector2(phone ? 0.78f : 0.56f, (phone ? PhoneGlassH : 0.07f) + extra), 0.035f);
+            Kit.Icon(root, "languages", new Vector3(phone ? -0.36f : -0.25f, -extra / 2f, 0f), phone ? 0.036f : 0.026f, KitTheme.Dim);
             for (var i = 0; i < StoryLanguages.All.Length; i++)
             {
                 var lang = StoryLanguages.All[i];
-                var pos = new Vector3(-0.165f + i % perRow * 0.118f, -i / perRow * row, 0f);
-                var btn = Kit.Button(root, pos, new Vector2(0.112f, 0.048f), lang.Name, null, KitStyle.Ghost, null, null, 0.017f);
+                var pos = new Vector3((phone ? -0.22f : -0.165f) + i % perRow * step, -i / perRow * row, 0f);
+                var btn = Kit.Button(root, pos, new Vector2(chipW, chipH), lang.Name, null, KitStyle.Ghost, null, null, phone ? 0.022f : 0.017f);
                 btn.OnPress = () => _pickLanguage?.Invoke(lang);
                 _langChips.Add((lang, btn));
             }
             // talk with her (G10): shown only inside the hut (see TalkUpdate)
             if (_talkView != null)
-                _talkButton = Kit.Button(root, new Vector3(0f, -extra - 0.075f, 0f), new Vector2(0.26f, 0.056f), "Talk with her", "mic", KitStyle.Primary, StartTalk, null, 0.018f);
+                _talkButton = Kit.Button(root, new Vector3(0f, -extra - (phone ? 0.1f : 0.075f), 0f), new Vector2(phone ? 0.32f : 0.26f, phone ? 0.072f : 0.056f), "Talk with her", "mic", KitStyle.Primary, StartTalk, null, phone ? 0.022f : 0.018f);
             SetLanguage(_lang());
             _langBar = root.gameObject;
             _langBar.SetActive(false);
@@ -486,10 +515,13 @@ namespace HypaStories
             var reveal = Mathf.Abs(shown - _shown) > 1e-4f;
             _shown = shown;
             var hasRay = HypaInput.Current.TryGetRay(out var ray);
+            // On a phone the story panel is raised to the shelf's height and scaled up, so while one of her stories is open the item
+            // cards drew through its title. They step away until it closes or the panel is put down; on Quest the panel sits below them.
+            var cardsAway = CardsStepAside(PhoneUi.Active, _current >= 0, _panel != null && !_panel.Hidden);
             for (var i = 0; i < _items.Count; i++)
             {
                 var it = _items[i];
-                var on = _shown > 0.01f;
+                var on = _shown > 0.01f && !cardsAway;
                 if (it.Card.Root.gameObject.activeSelf != on) it.Card.Root.gameObject.SetActive(on);
                 if (!on) continue;
                 if (reveal) it.Card.SetReveal(_shown);

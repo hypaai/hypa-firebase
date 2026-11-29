@@ -23,12 +23,23 @@ namespace HypaStories
 
         public bool Shown => Root.gameObject.activeSelf;
 
+        public const float CardW = 0.46f, CardH = 0.42f;
+        /// <summary>The gap kept between the card's bottom edge and the row's "Pinch the fire, or" line on a phone.</summary>
+        public const float PhoneGap = 0.02f;
+
+        /// <summary>
+        /// How far above the eyes the card sits. On Quest and a desktop browser it is level with the eyes, which clears the row. On a
+        /// phone the row is raised and every panel is scaled up (<see cref="PhoneUi.Panel"/>), so at eye level the card's lower half
+        /// covered the row: "Join with a code" lay under Gather round, and a tap there could hit either. There it goes up just far enough.
+        /// </summary>
+        public static float FollowHeight => PhoneUi.Active ? SplashView.PromptTop + PhoneGap + CardH / 2f * PhoneUi.Panel : 0f;
+
         public CircleView(Transform uiRoot, Action create, Action<string> join, Action close)
         {
             _create = create; _join = join; _close = close;
             Root = new GameObject("Story Circle").transform;
             Root.SetParent(uiRoot, false);
-            Kit.Glass(Root, "Card", Vector3.zero, new Vector2(0.46f, 0.42f));
+            Kit.Glass(Root, "Card", Vector3.zero, new Vector2(CardW, CardH));
             Kit.Text(Root, "Story Circle", 0.026f, new Vector3(0f, 0.175f, 0f), new Vector2(0.36f, 0.04f), KitTheme.Paper, TextAlignmentOptions.Center, KitFont.SerifItalic);
             var phone = PhoneUi.Active;
             Kit.Button(Root, new Vector3(0.195f, 0.175f, 0f), Vector2.one * (phone ? 0.06f : 0.04f), null, "x", KitStyle.Quiet, () => _close());
@@ -58,9 +69,9 @@ namespace HypaStories
             Kit.Button(_pad, new Vector3(0.135f, padY, 0f), new Vector2(0.11f, padH), "Join", "check", KitStyle.Primary, Submit, em: 0.016f);
 
             Follow = Root.gameObject.AddComponent<FollowView>();
-            // above the campfire's row (SplashView: 0.95 m away, 0.34 m below eye level, its "Pinch the fire, or" line just over it):
-            // the same distance, raised so the card's bottom edge clears that line and the row stays visible underneath
-            Follow.Distance = 0.95f; Follow.Height = 0.0f;
+            // above the campfire's row, at the same distance, raised so the card's bottom edge clears its "Pinch the fire, or" line
+            // and the row stays visible (and tappable) underneath
+            Follow.Distance = SplashView.RowDistance; Follow.Height = FollowHeight;
             Group = Root.gameObject.AddComponent<KitGroup>();
             Group.Refresh();
             ShowMenu();

@@ -22,7 +22,12 @@ namespace HypaCore
         static int _web = -1;
 #endif
 
-        public static bool Active =>
+        /// <summary>For tests and editor previews: forces the hand-held layout on (true) or off (false). Null (always, in a build): the platform decides.</summary>
+        public static bool? Override;
+
+        public static bool Active => Override ?? Platform;
+
+        static bool Platform =>
 #if UNITY_EDITOR
             false;
 #elif UNITY_IOS || (UNITY_ANDROID && HYPA_FLAT)

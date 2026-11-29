@@ -15,7 +15,15 @@ namespace HypaStories
     /// </summary>
     public sealed class PlayerView : IAskView
     {
-        const float W = 0.68f, H = 0.42f;
+        const float W = 0.68f;
+        /// <summary>
+        /// The panel's height. Taller on a phone: its controls are bigger there (a finger, not a pinch ray), and in the headset's height
+        /// they touched the bottom edge and the next line ran into the progress bar. Quest and a desktop browser keep 0.42.
+        /// </summary>
+        static float H => PhoneUi.Active ? PhoneHeight : 0.42f;
+        public const float PhoneHeight = 0.47f;
+        /// <summary>On a phone: where the hint's text starts from the panel's left edge, and how wide it is (it ends before skip-back).</summary>
+        const float HintPhoneLeft = 0.058f, HintPhoneW = 0.13f;
         public const float Width = W;
 
         public readonly Transform Root;
@@ -55,7 +63,7 @@ namespace HypaStories
             Root.SetParent(uiRoot, false);
             Follow = Root.gameObject.AddComponent<FollowView>();
             // about 24° below the eyes: its top edge stays under the storyteller's head whether you sit or stand
-            Follow.Distance = 0.9f; Follow.Height = PhoneUi.Active ? -0.32f : -0.4f; Follow.Threshold = 30f;
+            Follow.Distance = 0.9f; Follow.Height = PhoneUi.Active ? -0.285f : -0.4f; // (a phone's taller panel is raised so its bottom edge stays where it was) Follow.Threshold = 30f;
             Kit.Glass(Root, "Panel", new Vector3(0f, 0f, 0.006f), new Vector2(W, H), 0.04f);
 
             // header: back, title, sound
@@ -107,7 +115,7 @@ namespace HypaStories
 
             // transport, Ask, and the raise-a-hand hint. On a phone the row sits below the progress bar, and Ask stays clear of the time.
             var cy = -H / 2f + (phone ? 0.045f : 0.052f);
-            float skip = phone ? 0.08f : 0.056f, pauseS = phone ? 0.09f : 0.07f, gap = phone ? 0.115f : 0.075f;
+            float skip = phone ? 0.08f : 0.056f, pauseS = phone ? 0.09f : 0.07f, gap = phone ? 0.1f : 0.075f;
             _skipBack = Kit.Button(Root, new Vector3(-gap, cy, 0f), new Vector2(skip, skip), null, "skip-back", KitStyle.Ghost, prev);
             _pause = Kit.Button(Root, new Vector3(0f, cy, 0f), new Vector2(pauseS, pauseS), null, "pause", KitStyle.Primary, pause);
             _skipForward = Kit.Button(Root, new Vector3(gap, cy, 0f), new Vector2(skip, skip), null, "skip-forward", KitStyle.Ghost, next);
@@ -123,14 +131,16 @@ namespace HypaStories
                 _tryOffer = Kit.Button(Root, new Vector3(0f, -0.074f, -0.012f), new Vector2(0.36f, 0.04f), "Try Hypa Translate", "languages", KitStyle.Primary, () => _tryHypa(), null, 0.015f);
                 _tryOffer.gameObject.SetActive(false);
             }
-            _hintIcon = Kit.Icon(Root, "hand", new Vector3(-W / 2f + 0.05f, cy, 0f), 0.024f, KitTheme.Dim);
-            _hint = Kit.Text(Root, "", 0.0145f, new Vector3(-W / 2f + 0.145f, cy, 0f), new Vector2(0.16f, 0.05f), KitTheme.Dim, TextAlignmentOptions.Left);
+            // on a phone the hint is narrower, so "Circle ABCDE · raise a hand to ask" wraps before the bigger skip-back button
+            _hintIcon = Kit.Icon(Root, "hand", new Vector3(-W / 2f + (phone ? 0.04f : 0.05f), cy, 0f), 0.024f, KitTheme.Dim);
+            _hint = Kit.Text(Root, "", 0.0145f, phone ? new Vector3(-W / 2f + HintPhoneLeft + HintPhoneW / 2f, cy, 0f) : new Vector3(-W / 2f + 0.145f, cy, 0f),
+                new Vector2(phone ? HintPhoneW : 0.16f, 0.05f), KitTheme.Dim, TextAlignmentOptions.Left);
 
             // 3K: below the panel, so it never crowds the transport. "In my room" brings the fire into your real room; again, back to the forest.
             if (toggleRoom != null)
             {
                 // made with the longer of its two labels: Kit sizes the label beside the icon once, so "Back to the forest" ran into the house
-                _room = Kit.Button(Root, new Vector3(0f, -H / 2f - 0.05f, 0f), new Vector2(0.3f, 0.052f), BackToForest, "house", KitStyle.Ghost, toggleRoom, null, 0.017f);
+                _room = Kit.Button(Root, new Vector3(0f, -H / 2f - (phone ? 0.062f : 0.05f), 0f), new Vector2(0.3f, 0.052f), BackToForest, "house", KitStyle.Ghost, toggleRoom, null, 0.017f);
                 _room.SetLabel(InMyRoom);
             }
 
