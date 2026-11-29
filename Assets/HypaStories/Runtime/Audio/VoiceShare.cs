@@ -34,6 +34,29 @@ namespace HypaStories
         readonly HashSet<string> _logged = new HashSet<string>();
         bool _polling, _disposed;
         int _idle;
+        readonly TaskCompletionSource<bool> _refused = new TaskCompletionSource<bool>();
+
+        /// <summary>
+        /// The room will not carry clips (its database rules have no audio paths, e.g. not deployed yet). Learnt from the first refused
+        /// read or write; from then on every device speaks for itself and nothing waits for a clip from the room.
+        /// </summary>
+        public bool Refused => _refused.Task.IsCompleted;
+
+        /// <summary>Completes when <see cref="Refused"/> becomes true (never faults).</summary>
+        public Task RefusedTask => _refused.Task;
+
+        /// <summary>Notes the refusal once, and lets go of every line waiting for a clip so it is spoken here at once.</summary>
+        void MarkRefused(Exception e)
+        {
+            if (!_refused.TrySetResult(true)) return;
+            Debug.LogWarning("Hypa Stories: the room does not accept shared voice (" + e.Message + "); each device speaks the story itself. "
+                + "Deploy the database rules with audio and audioIndex to share one voice.");
+            TaskCompletionSource<RoomAudio>[] all;
+            lock (_gate) { all = _waiting.Values.ToArray(); _waiting.Clear(); }
+            foreach (var wait in all) wait.TrySetException(e);
+        }
+
+        static bool IsRefusal(Exception e) => e is RoomException r && r.Error == RoomError.AudioRefused;
 
         /// <param name="delay">For tests; defaults to <see cref="HypaAsync.Delay"/>.</param>
         public VoiceShare(IRoomSync room, Func<int, CancellationToken, Task> delay = null)
@@ -69,7 +92,11 @@ namespace HypaStories
         }
 
         /// <summary>Reads the room's listing (what clips there are and their voices) without waiting for a particular one.</summary>
-        public async Task RefreshAsync() => Learn(await _room.ListAudioAsync());
+        public async Task RefreshAsync()
+        {
+            try { Learn(await _room.ListAudioAsync()); }
+            catch (Exception e) when (IsRefusal(e)) { MarkRefused(e); throw; }
+        }
 
         /// <summary>
         /// <see cref="RefreshAsync"/> that never throws, for a story that was just opened: a host that rejoins, or takes over, then
@@ -90,7 +117,9 @@ namespace HypaStories
         /// <summary>Puts a clip in the room. Never throws for a clip that is already there. Throws what <see cref="IRoomSync.PublishAudioAsync"/> does.</summary>
         public async Task PublishAsync(RoomAudio audio)
         {
-            await _room.PublishAudioAsync(audio);
+            if (Refused) return; // nobody can read it: don't spend the upload
+            try { await _room.PublishAudioAsync(audio); }
+            catch (Exception e) when (IsRefusal(e)) { MarkRefused(e); return; }
             lock (_gate)
             {
                 if (_known.ContainsKey(audio.key)) return;
@@ -111,6 +140,7 @@ namespace HypaStories
             lock (_gate)
             {
                 if (_life.IsCancellationRequested) return Cancelled();
+                if (Refused) { var no = new TaskCompletionSource<RoomAudio>(); no.SetException(new RoomException(RoomError.AudioRefused, "The room does not accept shared audio.")); return no.Task; }
                 if (_waiting.TryGetValue(key, out var existing)) return existing.Task;
                 var wait = new TaskCompletionSource<RoomAudio>();
                 _waiting[key] = wait;
@@ -146,6 +176,7 @@ namespace HypaStories
                 var found = false;
                 try { found = await LookAsync(); }
                 catch (OperationCanceledException) when (_life.IsCancellationRequested) { lock (_gate) _polling = false; return; }
+                catch (Exception e) when (IsRefusal(e)) { MarkRefused(e); lock (_gate) _polling = false; return; }
                 catch (Exception e) { LogOnce("couldn't look for the room's voice (" + e.GetType().Name + "); will keep trying"); }
                 _idle = found ? 0 : _idle + 1;
                 try { await _delay(_idle < FastRounds ? PollMs : SlowPollMs, _life.Token); }
@@ -166,6 +197,7 @@ namespace HypaStories
             {
                 RoomAudio audio;
                 try { audio = await _room.GetAudioAsync(key); }
+                catch (Exception e) when (IsRefusal(e)) { throw; }
                 catch (Exception e) when (!(e is OperationCanceledException)) { LogOnce("couldn't fetch a shared clip (" + e.GetType().Name + "); will keep trying"); continue; }
                 if (audio == null || string.IsNullOrEmpty(audio.data)) continue;
                 TaskCompletionSource<RoomAudio> wait;

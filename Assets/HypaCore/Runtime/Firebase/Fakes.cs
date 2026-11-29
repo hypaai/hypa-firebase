@@ -265,6 +265,8 @@ namespace HypaCore.Hybrid
 
         /// <summary>For tests: while set, publishing, listing and fetching shared audio fail like a dropped connection.</summary>
         public bool AudioOffline;
+        /// <summary>The database's rules have no audio paths (as before they are deployed): every clip read or write is refused.</summary>
+        public bool AudioRefused;
         /// <summary>For tests: how many clips this client published (a key already in the room does not count).</summary>
         public int AudioPublished;
 
@@ -272,6 +274,7 @@ namespace HypaCore.Hybrid
         {
             var room = Mine();
             if (AudioOffline) throw new System.IO.IOException("offline");
+            if (AudioRefused) throw new RoomException(RoomError.AudioRefused, "refused");
             RoomAudioKey.Require(audio);
             if (room.Audio.ContainsKey(audio.key)) return Task.CompletedTask; // the first clip stays
             var kept = Copy(audio);
@@ -287,6 +290,7 @@ namespace HypaCore.Hybrid
         {
             var room = Mine();
             if (AudioOffline) throw new System.IO.IOException("offline");
+            if (AudioRefused) throw new RoomException(RoomError.AudioRefused, "refused");
             var list = new Dictionary<string, RoomAudio>();
             foreach (var pair in room.Audio) { var c = Copy(pair.Value); c.data = null; list[pair.Key] = c; }
             return Task.FromResult<IReadOnlyDictionary<string, RoomAudio>>(list);
@@ -296,6 +300,7 @@ namespace HypaCore.Hybrid
         {
             var room = Mine();
             if (AudioOffline) throw new System.IO.IOException("offline");
+            if (AudioRefused) throw new RoomException(RoomError.AudioRefused, "refused");
             return Task.FromResult(key != null && room.Audio.TryGetValue(key, out var a) ? Copy(a) : null);
         }
 

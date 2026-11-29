@@ -75,7 +75,7 @@ namespace HypaStories
         }
 
         /// <summary>True in a circle as a guest: the story's lines are the host's, and this device plays them as they come.</summary>
-        public bool ListensToRoom => _share != null && _share.IsGuest;
+        public bool ListensToRoom => _share != null && !_share.Refused && _share.IsGuest;
 
         /// <summary>Loudness of whatever the storyteller is saying, 0..1.</summary>
         public float Level { get; private set; }
@@ -173,11 +173,16 @@ namespace HypaStories
             var key = KeyFor(text, language, out var voices);
             if (_cache.TryGetValue(key, out var hit) && Healthy(hit.Task)) return hit;
             if (HypaTrace.Enabled) _started[key] = HypaTrace.Now;
-            var share = _share;
+            // a room that refuses clips (rules not deployed) carries no voice: speak here, as when alone
+            var share = _share != null && !_share.Refused ? _share : null;
             var sk = RoomAudioKey.For(language.Code, text);
             var receive = share != null && (use == Use.Relayed || share.Has(sk) || (use == Use.Narration && share.IsGuest));
             Cached entry;
-            if (receive) entry = new Cached { Received = true, Task = ReceiveAsync(share, sk) };
+            // The wait for the room's clip, and asking Hypa here if it does not come, are one task, cached and started when the line is
+            // first wanted (prefetched ahead). The guest's line is cancelled and asked again each time the host names the next one, so a
+            // fallback that only began once a line was being played never got the chance to speak: the participant heard nothing.
+            if (receive && TtsAvailable) entry = new Cached { Received = true, Task = ReceiveOrSpeakAsync(text, language, voices, share, sk, use) };
+            else if (receive) entry = new Cached { Received = true, Task = ReceiveAsync(share, sk) };
             else if (!TtsAvailable) entry = new Cached { Task = Task.FromResult<AudioClip>(null) };
             else entry = new Cached { Task = SpeakAsync(text, language, voices, share, sk, use != Use.Own) };
             return _cache[key] = entry;
@@ -191,6 +196,31 @@ namespace HypaStories
             {
                 AudioBase64 = audio.data, Mime = audio.mime, SampleRate = audio.sampleRate, Voice = audio.voice, Model = audio.model,
             });
+        }
+
+        /// <summary>
+        /// The clip another device puts in the room, or, if it has not come within <see cref="ReceiveWaitMs"/> (<see cref="RelayWaitMs"/>
+        /// for another player's answer) or the room refuses clips, the line asked of Hypa here in the room's voice. The room's clip is
+        /// still taken if it lands before this device's own.
+        /// </summary>
+        async Task<AudioClip> ReceiveOrSpeakAsync(string text, StoryLanguage language, VoiceOption[] voices, VoiceShare share, string sk, Use use)
+        {
+            var room = ReceiveAsync(share, sk);
+            using (var stop = CancellationTokenSource.CreateLinkedTokenSource(_life.Token))
+            {
+                var timer = Delay(use == Use.Relayed ? RelayWaitMs : ReceiveWaitMs, stop.Token);
+                var done = await Task.WhenAny(room, timer, share.RefusedTask);
+                stop.Cancel();
+                if (done == room && room.Status == TaskStatus.RanToCompletion && room.Result != null) return room.Result;
+                // the wait was dropped (a new story, the circle left): this line is no longer wanted, so nothing is asked of Hypa
+                if (done == room && room.IsCanceled) throw new OperationCanceledException();
+            }
+            _life.Token.ThrowIfCancellationRequested();
+            if (!share.Refused) Warn($"a shared {language.HypaLabel} line did not arrive in time; speaking it here in the room's voice");
+            var own = SpeakAsync(text, language, voices, share.Refused ? null : share, sk, false);
+            var first = await Task.WhenAny(room, own);
+            if (first == room && room.Status == TaskStatus.RanToCompletion && room.Result != null) return room.Result;
+            return await own;
         }
 
         /// <summary>For the debug panel: where a line's audio is (not asked / fetching for how long / ready / failed).</summary>
@@ -369,32 +399,20 @@ namespace HypaStories
         async Task<AudioClip> AcquireAsync(string text, StoryLanguage language, Use use, CancellationToken ct)
         {
             var entry = Start(text, language, use);
-            if (!entry.Received) return await WithCancellation(entry.Task, ct);
+            if (!entry.Received || TtsAvailable) return await WithCancellation(entry.Task, ct); // the fallback is in the task itself
+            // no Hypa here (no proxy): only the room's clip can be played, and a line it never sends plays silently
             try
             {
                 var done = await Task.WhenAny(entry.Task, Delay(use == Use.Relayed ? RelayWaitMs : ReceiveWaitMs, ct));
                 ct.ThrowIfCancellationRequested();
-                if (done == entry.Task)
-                {
-                    var clip = await entry.Task;
-                    if (clip != null) return clip;
-                }
+                if (done == entry.Task) return await entry.Task;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception e) when (!(e is OperationCanceledException) || !ct.IsCancellationRequested)
+            catch (Exception e) when (!(e is OperationCanceledException))
             {
                 if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} shared line failed ({e.GetBaseException().Message})");
             }
-            if (!TtsAvailable) return null;
-            var share = _share;
-            Warn($"a shared {language.HypaLabel} line did not arrive in time; speaking it here in the room's voice");
-            var key = KeyFor(text, language, out var voices);
-            var own = new Cached { Task = SpeakAsync(text, language, voices, share, RoomAudioKey.For(language.Code, text), false) };
-            _cache[key] = own;
-            // whichever lands first: the room's clip (if it comes now) or the one made here
-            var first = await WithCancellation(Task.WhenAny(entry.Task, own.Task), ct);
-            if (first.Status == TaskStatus.RanToCompletion && first.Result != null) return first.Result;
-            return await WithCancellation(first == entry.Task ? own.Task : entry.Task, ct);
+            return null;
         }
 
         void Warn(string message)

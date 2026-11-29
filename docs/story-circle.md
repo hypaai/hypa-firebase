@@ -144,5 +144,5 @@ started by the guest, and the guest leaving mid-game (the host still gets a resu
   away after about 10 s rather than at once, and poses are separate HTTP writes (10 a second at most).
 - A line is asked of Hypa once and both devices play that clip. If the clip does not reach a device (the upload failed or the connection is
   slow), that device waits 8 s (20 s for an answer) and then asks Hypa itself, in the room's voice. Needs the database rules with
-  `audio` and `audioIndex` (`firebase deploy --only database`); without them the clips are refused and each device asks for itself, as before.
+  `audio` and `audioIndex` (`firebase deploy --only database`); without them the room refuses the first clip, both devices notice at once and each speaks the story itself (two voices, but never silent).
 - One story language per room (the host's).

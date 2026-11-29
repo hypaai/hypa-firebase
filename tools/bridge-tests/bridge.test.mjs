@@ -753,8 +753,16 @@ describe("shared spoken lines", () => {
     const c = await bridge();
     const { code } = await create(c);
     fake.denyPaths.push(["*", `rooms/${code}/audio`]);
-    await assert.rejects(c("roomAudioPut", { audio: clip() }));
+    await rejects(c("roomAudioPut", { audio: clip() }), "denied");
     assert.equal(read(`rooms/${code}/audio/${KEY}`), null);
+  });
+
+  it("says 'denied' when the rules carry no audio at all (not yet deployed), so each device speaks for itself", async () => {
+    const c = await bridge();
+    const { code } = await create(c);
+    fake.denyPaths.push(["*", `rooms/${code}/audio`]); // also covers audioIndex
+    await rejects(c("roomAudioList"), "denied");
+    await rejects(c("roomAudioGet", { key: KEY }), "denied");
   });
 
   it("needs a room", async () => {

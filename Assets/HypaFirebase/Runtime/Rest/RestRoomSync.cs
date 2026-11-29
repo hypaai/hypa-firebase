@@ -358,9 +358,16 @@ namespace HypaFirebase.Rest
             meta["uid"] = Uid;
             meta["at"] = ServerTimestamp();
             var full = new JObject(meta) { ["data"] = audio.data };
-            await PutOnceAsync(Room("audio/" + audio.key), full.ToString(Newtonsoft.Json.Formatting.None));
-            await PutOnceAsync(Room("audioIndex/" + audio.key), meta.ToString(Newtonsoft.Json.Formatting.None));
+            try
+            {
+                await PutOnceAsync(Room("audio/" + audio.key), full.ToString(Newtonsoft.Json.Formatting.None));
+                await PutOnceAsync(Room("audioIndex/" + audio.key), meta.ToString(Newtonsoft.Json.Formatting.None));
+            }
+            catch (HypaFirebaseException e) when (Refused(e)) { throw AudioRefused(e); }
         }
+
+        static RoomException AudioRefused(HypaFirebaseException e)
+            => new RoomException(RoomError.AudioRefused, "The room does not accept shared audio (" + e.StatusCode + ").");
 
         async Task PutOnceAsync(string path, string json)
         {
@@ -377,14 +384,17 @@ namespace HypaFirebase.Rest
         public async Task<IReadOnlyDictionary<string, RoomAudio>> ListAudioAsync()
         {
             RequireRoom();
-            return RoomAudioJson.ReadAll(JToken.Parse(await _db.GetAsync(Room("audioIndex"), None)));
+            try { return RoomAudioJson.ReadAll(JToken.Parse(await _db.GetAsync(Room("audioIndex"), None))); }
+            catch (HypaFirebaseException e) when (Refused(e)) { throw AudioRefused(e); }
         }
 
         public async Task<RoomAudio> GetAudioAsync(string key)
         {
             RequireRoom();
             if (!RoomAudioKey.Valid(key)) return null;
-            var audio = RoomAudioJson.Read(key, JToken.Parse(await _db.GetAsync(Room("audio/" + key), None)));
+            RoomAudio audio;
+            try { audio = RoomAudioJson.Read(key, JToken.Parse(await _db.GetAsync(Room("audio/" + key), None))); }
+            catch (HypaFirebaseException e) when (Refused(e)) { throw AudioRefused(e); }
             return audio != null && !string.IsNullOrEmpty(audio.data) ? audio : null;
         }
 

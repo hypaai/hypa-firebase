@@ -345,3 +345,18 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
 - **Not found yet:** a participant's question that gets no answer on a real device. The code path works end to end against the fake room
   (above), so the cause is probably in the live setting (the undeployed `audio` rules, App Check, or the proxy for that account); needs a
   log from the participant's device.
+
+## Story Circle: the participant hears the storyteller again
+
+- On the participant's device (web, and iOS when the web page hosted) the storyteller fell silent. Two causes: (1) the live database
+  rules have no `audio`/`audioIndex` yet, so every clip the host shared and every look by the participant was refused, and nothing ever
+  came; (2) the participant waited 8 s for the host's clip before asking Hypa itself, but each new line from the host restarts the
+  participant's line (`FollowTo` → `Seek`), which also cancelled that wait. A line is shorter than 8 s, so the participant never asked
+  Hypa at all.
+- Now the wait and the fallback are one cached task, started when the line is first wanted (it is prefetched ahead), so a restarted
+  line no longer resets it; a dropped wait (a new story, leaving the circle) still asks nothing. A refusal is reported as
+  `RoomError.AudioRefused` by every client (web bridge `denied`, REST 401/403, fake), `VoiceShare.Refused` is set, every waiting line is
+  let go at once, and from then on each device speaks for itself, as before shared voice. With the rules deployed both play one voice.
+- Tests: Unity EditMode 927 of 928 pass (6000.6.8f1; the one failure is the clay-pot picture size that fails on clean `main`); 3 new
+  `SharedVoiceTests`, 1 REST refusal test; bridge tests 70/70 (1 new). Not yet played on a device or in a WebGL build.
+

@@ -425,7 +425,11 @@ namespace HypaCore.Hybrid
         public const int MaxAccountLength = 128;
     }
 
-    public enum RoomError { NotFound, Full, Expired, NotHost, NotInRoom, NotYourTurn, AudioTooLarge }
+    /// <summary>
+    /// <see cref="AudioRefused"/>: the database will not carry shared clips for this room (rules without <c>audio</c>/<c>audioIndex</c>,
+    /// e.g. not yet deployed). Each device then speaks for itself.
+    /// </summary>
+    public enum RoomError { NotFound, Full, Expired, NotHost, NotInRoom, NotYourTurn, AudioTooLarge, AudioRefused }
 
     public sealed class RoomException : Exception
     {

@@ -319,13 +319,75 @@ namespace HypaStories.Tests
             {
                 var stuck = _bob.PrepareNarrationAsync(LineB, Yo, cts.Token);
                 cts.Cancel();
-                Fire(StoryVoice.ReceiveWaitMs);
                 Assert.IsTrue(stuck.IsCanceled || stuck.IsFaulted);
-                Assert.AreEqual(0, _asked.Count);
+                // the story ends (a new one opens: StoryVoice.Reset drops the room's waits); only cancelling the line would not stop
+                // it, since the host naming the next line cancels it too, and the guest must still speak a line that never came
+                _bobShare.CancelWaits();
+                Fire(StoryVoice.ReceiveWaitMs);
+                Assert.AreEqual(0, _asked.Count, "nothing is asked of Hypa for a story that is over");
             }
         });
 
         // ---------- alone ----------
+
+
+        // ---------- a room that refuses clips (rules not deployed), and a guest whose line keeps being restarted ----------
+
+        [Test] public void WhenTheRoomRefusesClips_TheGuestSpeaksTheStoryItself_AtOnce() => Inline(() =>
+        {
+            _aliceRoom.AudioRefused = true; _bobRoom.AudioRefused = true; // the live rules before audio/audioIndex are deployed
+            HostAndGuest();
+            var host = Run(_alice.PrepareNarrationAsync(LineA, Yo, CancellationToken.None));
+            Assert.IsNotNull(host.Clip, "the host still speaks its line");
+            Assert.IsTrue(_aliceShare.Refused, "and learns the room carries no voice");
+
+            var guestTask = _bob.PrepareNarrationAsync(LineA, Yo, CancellationToken.None);
+            Pump(_bobPolls); // its first look is refused
+            Assert.IsTrue(guestTask.IsCompleted, "no 8 s wait for a clip that cannot come");
+            var guest = Run(guestTask);
+            Assert.IsNotNull(guest.Clip, "the participant hears the line");
+            Assert.IsTrue(_bobShare.Refused);
+            Assert.AreEqual(new[] { "alice", "bob" }, _asked.Select(a => a.Who).ToArray(), "each device asks Hypa for itself, as before shared voice");
+            Assert.IsFalse(_bob.ListensToRoom, "nothing more is waited for from the room");
+
+            var next = _bob.PrepareNarrationAsync(LineB, Yo, CancellationToken.None);
+            Assert.IsTrue(next.IsCompleted, "later lines are spoken straight away");
+            Assert.IsNotNull(Run(next).Clip);
+        });
+
+        [Test] public void WhenTheRoomRefusesClips_AnotherPlayersAnswerIsSpokenHere_NotWaitedFor() => Inline(() =>
+        {
+            _aliceRoom.AudioRefused = true; _bobRoom.AudioRefused = true;
+            HostAndGuest();
+            Run(_alice.PrepareNarrationAsync(LineA, Yo, CancellationToken.None)); // the host learns the refusal
+            var relayed = _alice.PrepareSharedAsync(LineC, Yo, CancellationToken.None);
+            Assert.IsTrue(relayed.IsCompleted, "no 20 s wait");
+            Assert.IsNotNull(Run(relayed).Clip);
+        });
+
+        [Test] public void AGuestsLineThatIsRestartedByEachNewLine_StillGetsSpoken_WhenTheClipNeverComes() => Inline(() =>
+        {
+            HostAndGuest();
+            // the host's clip never reaches the room (an upload that failed): the guest's wait starts when the line is first wanted
+            _bob.Prefetch(LineA, Yo);
+            for (var restart = 0; restart < 3; restart++)
+            {
+                // the host names the next line: the guest's wait for this one is cancelled and asked for again
+                using (var cts = new CancellationTokenSource())
+                {
+                    var t = _bob.PrepareNarrationAsync(LineA, Yo, cts.Token);
+                    Pump(_bobPolls);
+                    cts.Cancel();
+                    Assert.IsTrue(t.IsCanceled || t.IsCompleted);
+                }
+            }
+            Assert.AreEqual(0, _asked.Count, "the guest hasn't spoken it yet: the clip may still come");
+            Fire(StoryVoice.ReceiveWaitMs); // 8 s after the line was first wanted, however many times it was restarted
+            Assert.AreEqual(1, _asked.Count(a => a.Who == "bob"), "the guest asks Hypa itself, once");
+            var line = _bob.PrepareNarrationAsync(LineA, Yo, CancellationToken.None);
+            Assert.IsTrue(line.IsCompleted, "and the next time the line is played it is ready");
+            Assert.IsNotNull(Run(line).Clip);
+        });
 
         [Test] public void AloneNothingChanges_OneCallPerLine_ThenTheCache() => Inline(() =>
         {

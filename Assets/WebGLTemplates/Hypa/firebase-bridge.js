@@ -1015,19 +1015,22 @@ async function roomAudioPut({ audio }) {
       if (!denied(e)) throw e;
       let there = null;
       try { there = (await get(roomRef(path))).val(); } catch { /* refused: not in the room */ }
-      if (there === null) throw e; // not "already published": the rules refused this clip
+      if (there === null) throw audioDenied(); // not "already published": the rules refused this clip
     }
   }
   return null;
 }
+// The database refused shared audio (rules without audio/audioIndex, e.g. not deployed yet): each device then speaks for itself.
+const audioDenied = () => new BridgeError("denied", "The room does not accept shared audio.");
+const audioRead = async (path) => { try { return (await get(roomRef(path))).val(); } catch (e) { if (denied(e)) throw audioDenied(); throw e; } };
 async function roomAudioList() {
   inRoom();
-  const all = (await get(roomRef("audioIndex"))).val() || {};
+  const all = (await audioRead("audioIndex")) || {};
   return { clips: Object.entries(all).map(([key, v]) => ({ key, ...v })) };
 }
 async function roomAudioGet({ key }) {
   inRoom();
-  const v = (await get(roomRef("audio/" + key))).val();
+  const v = await audioRead("audio/" + key);
   return v ? { clip: { key, ...v } } : { clip: null };
 }
 async function roomGame({ result }) { inRoom(); await set(roomRef("game/" + room.uid), result); return null; }
