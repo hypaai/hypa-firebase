@@ -119,11 +119,35 @@ namespace HypaCore
         /// </summary>
         public static async Task<AudioClip> LoadClipAsync(HypaSpeech s, CancellationToken ct)
         {
+            var bytes = await BytesAsync(s, ct);
+            if (bytes == null) return null;
+            return await ClipFromBytesAsync(bytes, s.Mime, ct);
+        }
+
+        /// <summary>
+        /// The speech's encoded audio, however it came (bytes, base64 or a link), or null if it has none. The bytes are kept on
+        /// <paramref name="s"/> (<see cref="HypaSpeech.AudioBytes"/>), so asking again, or sharing the clip and then playing it,
+        /// never fetches the link twice.
+        /// </summary>
+        public static async Task<byte[]> BytesAsync(HypaSpeech s, CancellationToken ct)
+        {
             if (s == null) return null;
             byte[] bytes = s.AudioBytes;
             var base64 = s.AudioBase64;
             if (bytes == null && !string.IsNullOrEmpty(base64)) bytes = await OffMain(() => Convert.FromBase64String(base64), ct);
             if (bytes == null && !string.IsNullOrEmpty(s.AudioUrl)) bytes = await HypaHttp.GetBytesAsync(s.AudioUrl, ct); // off main thread
+            if (bytes == null || bytes.Length == 0) return null;
+            s.AudioBytes = bytes;
+            return bytes;
+        }
+
+        /// <summary>The same bytes as base64, off the main thread (a clip is a few hundred KB).</summary>
+        public static Task<string> ToBase64Async(HypaSpeech s, byte[] bytes, CancellationToken ct)
+            => !string.IsNullOrEmpty(s?.AudioBase64) ? Task.FromResult(s.AudioBase64) : OffMain(() => Convert.ToBase64String(bytes), ct);
+
+        /// <summary>A clip from encoded audio (WAV in memory, MP3 or OGG through a temporary file). Must be awaited from the main thread.</summary>
+        public static async Task<AudioClip> ClipFromBytesAsync(byte[] bytes, string mime, CancellationToken ct)
+        {
             if (bytes == null || bytes.Length == 0) return null;
 
             (float[] samples, int ch, int rate) pcm = await OffMain(() => WavDecoder.TryDecode(bytes, out var samples, out var ch, out var rate) ? (samples, ch, rate) : ((float[])null, 0, 0), ct);
@@ -134,12 +158,15 @@ namespace HypaCore
                 clip.SetData(pcm.samples, 0);
                 return clip;
             }
-            return await DecodeCompressedAsync(bytes, s.Mime, ct);
+            return await DecodeCompressedAsync(bytes, mime, ct);
         }
+
+        /// <summary>For tests: do the unpacking on the calling thread, so a test never waits on a worker thread's continuation.</summary>
+        public static bool RunInline;
 
         /// <summary>Runs <paramref name="work"/> on a worker thread; inline on the web, which has none.</summary>
         static Task<T> OffMain<T>(Func<T> work, CancellationToken ct) =>
-            Application.platform == RuntimePlatform.WebGLPlayer ? Task.FromResult(work()) : Task.Run(work, ct);
+            RunInline || Application.platform == RuntimePlatform.WebGLPlayer ? Task.FromResult(work()) : Task.Run(work, ct);
 
         static int _clipFrame = -1;
 

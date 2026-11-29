@@ -991,6 +991,9 @@ namespace HypaStories
             _race.Go += StartRaceGame;
             _race.StateChanged += OnRaceState;
             _circle = s;
+            // both players hear one voice: the story is asked of Hypa on one device and the clips go through the room
+            EndVoiceShare();
+            _voice.Share = new VoiceShare(services.Rooms);
             return s;
         }
 
@@ -1263,10 +1266,19 @@ namespace HypaStories
             try { await s.LeaveAsync(); } catch (Exception e) { Debug.LogWarning("Hypa Stories: leaving the circle failed (" + e.GetType().Name + ")."); }
         }
 
+        void EndVoiceShare()
+        {
+            if (_voice == null) return;
+            var share = _voice.Share;
+            _voice.Share = null;
+            share?.Dispose();
+        }
+
         void EndCircle()
         {
             var s = _circle;
             _circle = null;
+            EndVoiceShare(); // the story carries on alone: its own voice, asked for here
             _player?.EndOthersQuestion();
             _player?.ShowTip("");
             _lastAsker = null;
@@ -1646,6 +1658,7 @@ namespace HypaStories
             _cts.Dispose();
             _ask?.Cancel();
             if (_circle != null) { _ = _circle.LeaveAsync(); _circle.Dispose(); _circle = null; }
+            EndVoiceShare();
             _tryFlow?.Cancel();
             _story?.Stop();
             AudioListener.volume = 1f;

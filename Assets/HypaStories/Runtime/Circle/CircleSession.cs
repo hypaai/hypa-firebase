@@ -476,7 +476,8 @@ namespace HypaStories
         async Task SpeakAfter(Task previous, string text, CancellationToken ct)
         {
             if (_speech == null) return;
-            var prepared = _speech.PrepareAsync(text, _language(), ct); // fetched now, played in turn
+            // the asker's device makes this sentence's speech and shares it: take their clip, so both players hear one voice
+            var prepared = _speech is ISharedSpeech shared ? shared.PrepareSharedAsync(text, _language(), ct) : _speech.PrepareAsync(text, _language(), ct); // fetched now, played in turn
             try { await previous; } catch { /* an earlier sentence failing never blocks this one */ }
             try
             {

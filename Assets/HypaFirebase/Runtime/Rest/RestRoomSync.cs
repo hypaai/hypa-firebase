@@ -345,6 +345,49 @@ namespace HypaFirebase.Rest
             return _db.SetAsync(Room("game/" + Uid), json.ToString(Newtonsoft.Json.Formatting.None), None);
         }
 
+        /// <summary>
+        /// Shares a spoken line: the audio to <c>audio/{key}</c> first, then its details to <c>audioIndex/{key}</c>, so a listed clip is
+        /// always there to fetch. Both are write-once in the rules: a refusal where the key is already there means another device
+        /// published the same line first, and that clip is the one everyone plays.
+        /// </summary>
+        public async Task PublishAudioAsync(RoomAudio audio)
+        {
+            RequireRoom();
+            RoomAudioKey.Require(audio);
+            var meta = RoomAudioJson.Write(audio, false);
+            meta["uid"] = Uid;
+            meta["at"] = ServerTimestamp();
+            var full = new JObject(meta) { ["data"] = audio.data };
+            await PutOnceAsync(Room("audio/" + audio.key), full.ToString(Newtonsoft.Json.Formatting.None));
+            await PutOnceAsync(Room("audioIndex/" + audio.key), meta.ToString(Newtonsoft.Json.Formatting.None));
+        }
+
+        async Task PutOnceAsync(string path, string json)
+        {
+            try { await _db.SetAsync(path, json, None); }
+            catch (HypaFirebaseException e) when (Refused(e))
+            {
+                // refused: either already there (fine) or not allowed (not fine); only the sender's name tells them apart
+                string there = null;
+                try { there = ReadString(await _db.GetAsync(path + "/uid", None)); } catch (HypaFirebaseException) { /* refused too */ }
+                if (there == null) throw;
+            }
+        }
+
+        public async Task<IReadOnlyDictionary<string, RoomAudio>> ListAudioAsync()
+        {
+            RequireRoom();
+            return RoomAudioJson.ReadAll(JToken.Parse(await _db.GetAsync(Room("audioIndex"), None)));
+        }
+
+        public async Task<RoomAudio> GetAudioAsync(string key)
+        {
+            RequireRoom();
+            if (!RoomAudioKey.Valid(key)) return null;
+            var audio = RoomAudioJson.Read(key, JToken.Parse(await _db.GetAsync(Room("audio/" + key), None)));
+            return audio != null && !string.IsNullOrEmpty(audio.data) ? audio : null;
+        }
+
         void RequireRoom() { if (Code == null) throw new RoomException(RoomError.NotInRoom, "Not in a room."); }
         void RequireHost() { RequireRoom(); if (!IsHost) throw new RoomException(RoomError.NotHost, "Only the host can do that."); }
 

@@ -180,6 +180,30 @@ namespace HypaCore.Hybrid.Web
             });
         }
 
+        public Task PublishAudioAsync(RoomAudio audio)
+        {
+            RequireRoom();
+            RoomAudioKey.Require(audio);
+            var clip = RoomAudioJson.Write(audio, true);
+            clip["key"] = audio.key;
+            return WebBridge.CallAsync("roomAudioPut", new JObject { ["audio"] = clip });
+        }
+
+        public async Task<IReadOnlyDictionary<string, RoomAudio>> ListAudioAsync()
+        {
+            RequireRoom();
+            return RoomAudioJson.ReadAll((await WebBridge.CallAsync("roomAudioList"))?["clips"]);
+        }
+
+        public async Task<RoomAudio> GetAudioAsync(string key)
+        {
+            RequireRoom();
+            if (!RoomAudioKey.Valid(key)) return null;
+            var clip = (await WebBridge.CallAsync("roomAudioGet", new JObject { ["key"] = key }))?["clip"];
+            var audio = RoomAudioJson.Read(key, clip);
+            return audio != null && !string.IsNullOrEmpty(audio.data) ? audio : null;
+        }
+
         void RequireRoom() { if (Code == null) throw new RoomException(RoomError.NotInRoom, "Not in a room."); }
         void RequireHost() { RequireRoom(); if (!IsHost) throw new RoomException(RoomError.NotHost, "Only the host can do that."); }
 

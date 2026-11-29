@@ -300,6 +300,57 @@ describe("database.rules.json", () => {
       await assertFails(set(ref(bob, `rooms/${code}/answers/12345`), answer("bob", 1)));
       await assertFails(set(ref(alice, `rooms/${code}/answers/1`), answer("alice", 1))); // alice's hand is down
     });
+
+    const KEY = "0123456789abcdef0123";
+    const clip = (uid, over = {}) => ({ uid, lang: "yo", mime: "audio/wav", model: "hypaai/voice", voice: "Ada", sampleRate: 24000, bytes: 4, at: serverTimestamp(), data: "AAAA", ...over });
+    const meta = (uid, over = {}) => { const { data, ...rest } = clip(uid, over); return rest; };
+
+    it("lets a player share a spoken line once, and the other player read it", async () => {
+      const { alice, bob } = await twoPlayers();
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audio/${KEY}`), clip("alice")));
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), meta("alice")));
+      await assertSucceeds(get(ref(bob, `rooms/${code}/audio/${KEY}`)));
+      await assertSucceeds(get(ref(bob, `rooms/${code}/audioIndex`)));
+      await assertSucceeds(get(ref(alice, `rooms/${code}/audioIndex`)));
+      const eve = env.authenticatedContext("eve").database();
+      await assertFails(get(ref(eve, `rooms/${code}/audio/${KEY}`)));
+      await assertFails(get(ref(eve, `rooms/${code}/audioIndex`)));
+      await assertFails(set(ref(eve, `rooms/${code}/audio/abcdefabcdefabcdefab`), clip("eve")));
+    });
+
+    it("keeps a shared clip: the first one stays, nobody rewrites or deletes it", async () => {
+      const { alice, bob } = await twoPlayers();
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audio/${KEY}`), clip("alice")));
+      await assertFails(set(ref(bob, `rooms/${code}/audio/${KEY}`), clip("bob", { data: "BBBB" })));
+      await assertFails(set(ref(alice, `rooms/${code}/audio/${KEY}`), clip("alice", { data: "BBBB" })));
+      await assertFails(set(ref(alice, `rooms/${code}/audio/${KEY}`), null));
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), meta("alice")));
+      await assertFails(set(ref(bob, `rooms/${code}/audioIndex/${KEY}`), meta("bob")));
+      await assertFails(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), null));
+    });
+
+    it("checks a shared clip's shape, and that it is in the sender's own name", async () => {
+      const { alice, bob } = await twoPlayers();
+      const at = (key) => ref(bob, `rooms/${code}/audio/${key}`);
+      await assertFails(set(at(KEY), clip("alice"))); // not in someone else's name
+      await assertFails(set(at("not-a-key"), clip("bob")));
+      await assertFails(set(at(KEY.toUpperCase()), clip("bob")));
+      await assertFails(set(at(KEY), clip("bob", { data: "" })));
+      await assertFails(set(at(KEY), clip("bob", { data: "x".repeat(10000001) })));
+      await assertFails(set(at(KEY), clip("bob", { mime: "" })));
+      await assertFails(set(at(KEY), clip("bob", { bytes: 0 })));
+      await assertFails(set(at(KEY), clip("bob", { at: 5 }))); // server time only
+      await assertFails(set(at(KEY), clip("bob", { secret: 1 })));
+      await assertSucceeds(set(at(KEY), clip("bob", { data: "x".repeat(10000000) })));
+    });
+
+    it("lists a clip only once its audio is there", async () => {
+      const { alice } = await twoPlayers();
+      await assertFails(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), meta("alice")));
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audio/${KEY}`), clip("alice")));
+      await assertFails(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), { ...meta("alice"), data: "AAAA" }));
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), meta("alice")));
+    });
   });
 
   it("does not let anyone join a room that does not exist", async () => {

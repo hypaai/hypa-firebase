@@ -705,3 +705,62 @@ describe("story results", () => {
     assert.equal(saved.finished, true);
   });
 });
+
+describe("shared spoken lines", () => {
+  const KEY = "0123456789abcdef0123", OTHER = "fedcba9876543210fedc";
+  const clip = (over = {}) => ({ key: KEY, lang: "yo", mime: "audio/wav", model: "hypaai/voice", voice: "Ada", sampleRate: 24000, bytes: 4, data: "AAAA", ...over });
+
+  it("publishes the audio, then its listing, and the other player reads both", async () => {
+    const c = await bridge();
+    const { code, identity: { uid } } = await create(c);
+    await c("roomAudioPut", { audio: clip() });
+    assert.equal(read(`rooms/${code}/audio/${KEY}/data`), "AAAA");
+    assert.equal(read(`rooms/${code}/audio/${KEY}/uid`), uid);
+    assert.equal(read(`rooms/${code}/audioIndex/${KEY}/voice`), "Ada");
+    assert.equal(read(`rooms/${code}/audioIndex/${KEY}/data`), null, "the listing carries no audio");
+    const order = fake.writes.map(([, path]) => path).filter((p) => p.includes("/audio"));
+    assert.deepEqual(order, [`rooms/${code}/audio/${KEY}`, `rooms/${code}/audioIndex/${KEY}`], "the audio first, so a listed clip is always there");
+    const list = await c("roomAudioList");
+    assert.deepEqual(list.clips.map((x) => x.key), [KEY]);
+    assert.equal(list.clips[0].data, undefined);
+    assert.equal((await c("roomAudioGet", { key: KEY })).clip.data, "AAAA");
+  });
+
+  it("answers null for a clip that is not there, and an empty list for a room with none", async () => {
+    const c = await bridge();
+    await create(c);
+    assert.deepEqual((await c("roomAudioList")).clips, []);
+    assert.equal((await c("roomAudioGet", { key: OTHER })).clip, null);
+  });
+
+  it("keeps the first clip when the same line is published twice, and does not fail", async () => {
+    const c = await bridge();
+    const { code } = await create(c);
+    await c("roomAudioPut", { audio: clip({ data: "AAAA" }) });
+    await c("roomAudioPut", { audio: clip({ data: "BBBB" }) }); // refused by the rules: already there, which is fine
+    assert.equal(read(`rooms/${code}/audio/${KEY}/data`), "AAAA");
+  });
+
+  it("finishes a half-done publish: the audio was there, the listing was not", async () => {
+    const c = await bridge();
+    const { code, identity: { uid } } = await create(c);
+    seed(`rooms/${code}/audio/${KEY}`, { uid, lang: "yo", mime: "audio/wav", bytes: 4, at: 1, data: "AAAA" });
+    await c("roomAudioPut", { audio: clip() });
+    assert.equal(read(`rooms/${code}/audioIndex/${KEY}/lang`), "yo");
+  });
+
+  it("reports a refusal that is not 'already published'", async () => {
+    const c = await bridge();
+    const { code } = await create(c);
+    fake.denyPaths.push(["*", `rooms/${code}/audio`]);
+    await assert.rejects(c("roomAudioPut", { audio: clip() }));
+    assert.equal(read(`rooms/${code}/audio/${KEY}`), null);
+  });
+
+  it("needs a room", async () => {
+    const c = await bridge();
+    await rejects(c("roomAudioPut", { audio: clip() }), "not_in_room");
+    await rejects(c("roomAudioList"), "not_in_room");
+    await rejects(c("roomAudioGet", { key: KEY }), "not_in_room");
+  });
+});

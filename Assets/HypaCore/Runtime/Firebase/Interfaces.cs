@@ -104,6 +104,17 @@ namespace HypaCore.Hybrid
         Task SendAnswerAsync(RoomAnswer sentence);
         /// <summary>Records your game result.</summary>
         Task SubmitGameAsync(GameResult result);
+        /// <summary>
+        /// Shares a spoken line with the room (<see cref="RoomAudio"/>) so the other players play the same clip instead of asking for
+        /// speech themselves. Any player in the room may publish. A key that is already there is kept, and the call completes without
+        /// changing it (the first clip wins). Throws <see cref="RoomException"/> NotInRoom, or AudioTooLarge for a clip the room would
+        /// refuse; the sender (<see cref="RoomAudio.uid"/>) and time are set by the implementation.
+        /// </summary>
+        Task PublishAudioAsync(RoomAudio audio);
+        /// <summary>The clips the room has, by key, with their details and no audio (<see cref="RoomAudio.data"/> is null).</summary>
+        Task<IReadOnlyDictionary<string, RoomAudio>> ListAudioAsync();
+        /// <summary>One clip with its audio, or null if the room has none under that key (yet).</summary>
+        Task<RoomAudio> GetAudioAsync(string key);
 
         event Action<RoomInfo> RoomChanged;
         event Action<RoomClock> ClockChanged;

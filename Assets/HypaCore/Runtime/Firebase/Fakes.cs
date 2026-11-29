@@ -74,6 +74,7 @@ namespace HypaCore.Hybrid
             public RoomInfo Info;
             public RoomClock Clock;
             public int Answers;
+            public readonly Dictionary<string, RoomAudio> Audio = new Dictionary<string, RoomAudio>();
             public readonly Dictionary<string, RoomPlayer> Players = new Dictionary<string, RoomPlayer>();
             public readonly List<FakeRoomSync> Clients = new List<FakeRoomSync>();
         }
@@ -262,6 +263,42 @@ namespace HypaCore.Hybrid
             return Task.CompletedTask;
         }
 
+        /// <summary>For tests: while set, publishing, listing and fetching shared audio fail like a dropped connection.</summary>
+        public bool AudioOffline;
+        /// <summary>For tests: how many clips this client published (a key already in the room does not count).</summary>
+        public int AudioPublished;
+
+        public Task PublishAudioAsync(RoomAudio audio)
+        {
+            var room = Mine();
+            if (AudioOffline) throw new System.IO.IOException("offline");
+            RoomAudioKey.Require(audio);
+            if (room.Audio.ContainsKey(audio.key)) return Task.CompletedTask; // the first clip stays
+            var kept = Copy(audio);
+            kept.uid = _uid;
+            kept.at = _server.Now();
+            kept.bytes = audio.bytes > 0 ? audio.bytes : (int)(audio.data.Length * 3L / 4);
+            room.Audio[kept.key] = kept;
+            AudioPublished++;
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyDictionary<string, RoomAudio>> ListAudioAsync()
+        {
+            var room = Mine();
+            if (AudioOffline) throw new System.IO.IOException("offline");
+            var list = new Dictionary<string, RoomAudio>();
+            foreach (var pair in room.Audio) { var c = Copy(pair.Value); c.data = null; list[pair.Key] = c; }
+            return Task.FromResult<IReadOnlyDictionary<string, RoomAudio>>(list);
+        }
+
+        public Task<RoomAudio> GetAudioAsync(string key)
+        {
+            var room = Mine();
+            if (AudioOffline) throw new System.IO.IOException("offline");
+            return Task.FromResult(key != null && room.Audio.TryGetValue(key, out var a) ? Copy(a) : null);
+        }
+
         /// <summary>While set, <see cref="SubmitGameAsync"/> keeps results until <see cref="ReleaseGameResults"/>.</summary>
         public bool HoldGameResults;
         readonly List<GameResult> _heldGame = new List<GameResult>();
@@ -317,6 +354,10 @@ namespace HypaCore.Hybrid
         static RoomPlayer Copy(RoomPlayer p) => new RoomPlayer { name = p.name, platform = p.platform, seat = p.seat, online = p.online, handUp = p.handUp };
         static RoomInfo Copy(RoomInfo i) => new RoomInfo { host = i.host, storyId = i.storyId, language = i.language, state = i.state, createdAt = i.createdAt };
         static RoomAnswer Copy(RoomAnswer a) => new RoomAnswer { uid = a.uid, q = a.q, i = a.i, text = a.text, last = a.last };
+        static RoomAudio Copy(RoomAudio a) => new RoomAudio
+        {
+            key = a.key, uid = a.uid, lang = a.lang, mime = a.mime, model = a.model, voice = a.voice, sampleRate = a.sampleRate, bytes = a.bytes, at = a.at, data = a.data,
+        };
         static RoomClock Copy(RoomClock c) => new RoomClock { lineIndex = c.lineIndex, startedAtServerMs = c.startedAtServerMs, paused = c.paused };
     }
 

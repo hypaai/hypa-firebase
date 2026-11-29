@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using Newtonsoft.Json.Linq;
 
 namespace HypaCore.Hybrid
 {
@@ -90,6 +91,105 @@ namespace HypaCore.Hybrid
         public bool last;
 
         public const int MaxTextLength = 1000;
+    }
+
+    /// <summary>
+    /// A spoken line shared with the room (<c>rooms/{code}/audio/{key}</c>, with its details also in <c>audioIndex/{key}</c>): the
+    /// device that asked for the speech publishes the clip once, and every other device plays those same bytes instead of asking
+    /// for speech again, so both players hear one voice. A clip is never rewritten: the first one published under a key stays.
+    /// </summary>
+    [Serializable]
+    public sealed class RoomAudio
+    {
+        /// <summary>See <see cref="RoomAudioKey"/>.</summary>
+        public string key;
+        /// <summary>Who made it (the sender); set by the implementation.</summary>
+        public string uid;
+        /// <summary>The language code the line is spoken in.</summary>
+        public string lang;
+        /// <summary>The audio's type, e.g. "audio/wav" or "audio/mpeg".</summary>
+        public string mime;
+        /// <summary>The model that spoke ("provider/model") and its voice: a device that has to speak this language asks for the same.</summary>
+        public string model, voice;
+        public int sampleRate;
+        /// <summary>The audio's size in bytes.</summary>
+        public int bytes;
+        /// <summary>Server time the clip was published, Unix ms; set by the server.</summary>
+        public long at;
+        /// <summary>The audio, base64. Null in a listing (<see cref="IRoomSync.ListAudioAsync"/>): fetch it with <see cref="IRoomSync.GetAudioAsync"/>.</summary>
+        public string data;
+    }
+
+    /// <summary>Keys and limits for <see cref="RoomAudio"/>.</summary>
+    public static class RoomAudioKey
+    {
+        public const int KeyLength = 20;
+        /// <summary>The biggest base64 string a clip may carry (about 7.5 MB of audio, over a minute of speech). The Firebase JS SDK refuses a string over 10,485,760 bytes.</summary>
+        public const int MaxDataLength = 10_000_000;
+        static readonly Regex Pattern = new Regex("^[0-9a-f]{" + KeyLength + "}$");
+
+        /// <summary>The key for a line: the same text in the same language is the same key on every device.</summary>
+        public static string For(string language, string text)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes((language ?? "") + "\n" + (text ?? "")));
+                var chars = new char[KeyLength];
+                for (var i = 0; i < KeyLength; i++) chars[i] = "0123456789abcdef"[(i % 2 == 0 ? hash[i / 2] >> 4 : hash[i / 2]) & 0xF];
+                return new string(chars);
+            }
+        }
+
+        public static bool Valid(string key) => key != null && Pattern.IsMatch(key);
+
+        /// <summary>What a clip needs to be published: a key, some audio and a type.</summary>
+        public static bool Publishable(RoomAudio a)
+            => a != null && Valid(a.key) && !string.IsNullOrEmpty(a.data) && a.data.Length <= MaxDataLength && !string.IsNullOrEmpty(a.mime);
+
+        /// <summary>Throws what <see cref="IRoomSync.PublishAudioAsync"/> promises for a clip the room would refuse.</summary>
+        public static void Require(RoomAudio a)
+        {
+            if (a != null && a.data != null && a.data.Length > MaxDataLength) throw new RoomException(RoomError.AudioTooLarge, "That clip is too large to share.");
+            if (!Publishable(a)) throw new ArgumentException("A shared clip needs a key, audio and a type.");
+        }
+    }
+
+    /// <summary>The database's JSON for a <see cref="RoomAudio"/>, shared by the web and REST clients.</summary>
+    public static class RoomAudioJson
+    {
+        /// <summary>What a player writes: everything but the sender and the time, which the writer adds. <paramref name="withData"/> false is the listing entry.</summary>
+        public static JObject Write(RoomAudio a, bool withData)
+        {
+            var json = new JObject
+            {
+                ["lang"] = a.lang ?? "", ["mime"] = a.mime, ["model"] = a.model ?? "", ["voice"] = a.voice ?? "", ["sampleRate"] = Math.Max(0, a.sampleRate),
+                ["bytes"] = Math.Max(1, a.bytes),
+            };
+            if (withData) json["data"] = a.data;
+            return json;
+        }
+
+        /// <summary>A clip from the database (or the bridge). Null if it is not an object.</summary>
+        public static RoomAudio Read(string key, JToken t)
+        {
+            if (!(t is JObject o)) return null;
+            return new RoomAudio
+            {
+                key = (string)o["key"] ?? key, uid = (string)o["uid"], lang = (string)o["lang"], mime = (string)o["mime"], model = (string)o["model"],
+                voice = (string)o["voice"], sampleRate = (int?)o["sampleRate"] ?? 0, bytes = (int?)o["bytes"] ?? 0, at = (long?)o["at"] ?? 0, data = (string)o["data"],
+            };
+        }
+
+        /// <summary>A listing: an object of entries by key, or an array of entries that carry their key.</summary>
+        public static IReadOnlyDictionary<string, RoomAudio> ReadAll(JToken t)
+        {
+            var all = new Dictionary<string, RoomAudio>();
+            if (t is JObject o)
+                foreach (var pair in o) { var a = Read(pair.Key, pair.Value); if (a != null) all[pair.Key] = a; }
+            else if (t is JArray list)
+                foreach (var item in list) { var a = Read(null, item); if (a?.key != null) all[a.key] = a; }
+            return all;
+        }
     }
 
     /// <summary>Seats at the fire.</summary>
@@ -325,7 +425,7 @@ namespace HypaCore.Hybrid
         public const int MaxAccountLength = 128;
     }
 
-    public enum RoomError { NotFound, Full, Expired, NotHost, NotInRoom, NotYourTurn }
+    public enum RoomError { NotFound, Full, Expired, NotHost, NotInRoom, NotYourTurn, AudioTooLarge }
 
     public sealed class RoomException : Exception
     {

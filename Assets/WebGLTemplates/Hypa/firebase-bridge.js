@@ -1001,6 +1001,35 @@ async function roomAnswer({ sentence }) {
     try { await set(roomRef("answers/" + n), value); return null; } catch (e) { if (!denied(e) || attempt >= 2) throw e; } // n taken: next one
   }
 }
+/**
+ * Shared spoken lines (IRoomSync.PublishAudioAsync and friends). The audio goes to audio/{key} first, then its details to
+ * audioIndex/{key}, so a listed clip is always there to fetch. Both are write-once in the rules: a refused write because the key
+ * is already there means another device published the same line first, and that clip is the one everyone plays.
+ */
+async function roomAudioPut({ audio }) {
+  inRoom();
+  const meta = { uid: room.uid, lang: audio.lang, mime: audio.mime, model: audio.model || "", voice: audio.voice || "", sampleRate: audio.sampleRate | 0, bytes: audio.bytes | 0, at: serverTimestamp() };
+  for (const [path, value] of [["audio/" + audio.key, { ...meta, data: audio.data }], ["audioIndex/" + audio.key, meta]]) {
+    try { await set(roomRef(path), value); }
+    catch (e) {
+      if (!denied(e)) throw e;
+      let there = null;
+      try { there = (await get(roomRef(path))).val(); } catch { /* refused: not in the room */ }
+      if (there === null) throw e; // not "already published": the rules refused this clip
+    }
+  }
+  return null;
+}
+async function roomAudioList() {
+  inRoom();
+  const all = (await get(roomRef("audioIndex"))).val() || {};
+  return { clips: Object.entries(all).map(([key, v]) => ({ key, ...v })) };
+}
+async function roomAudioGet({ key }) {
+  inRoom();
+  const v = (await get(roomRef("audio/" + key))).val();
+  return v ? { clip: { key, ...v } } : { clip: null };
+}
 async function roomGame({ result }) { inRoom(); await set(roomRef("game/" + room.uid), result); return null; }
 async function roomTakeOver() {
   inRoom();
@@ -1012,7 +1041,7 @@ const methods = {
   init, signIn, link, account, idToken: async () => (await user()).getIdToken(), appCheckToken,
   loadProgress, saveProgress, loadProfile, saveProfile, getStory, saveStory, listWords, saveWord, fetchFlags, generate, stream, generateTurn, logRoute, nanoStatus, nanoDownload,
   liveStart, liveSend, liveTool, liveHold,
-  roomCreate, roomJoin, roomLeave, roomSetState, roomSetStory, roomSetClock, roomUpdateMe, roomPose, roomAnswer, roomGame, roomTakeOver,
+  roomCreate, roomJoin, roomLeave, roomSetState, roomSetStory, roomSetClock, roomUpdateMe, roomPose, roomAnswer, roomGame, roomTakeOver, roomAudioPut, roomAudioList, roomAudioGet,
 };
 
 /** Runs a method. ctx: { emit(chunk), event(name, value), signal }. */

@@ -30,10 +30,13 @@ namespace HypaStories.Tests
             public void Reach(int line) { LineIndex = line; LineGate?.Invoke(line, CancellationToken.None).GetAwaiter().GetResult(); }
         }
 
-        sealed class FakeSpeech : IStorySpeech
+        sealed class FakeSpeech : IStorySpeech, ISharedSpeech
         {
             public readonly List<string> Spoken = new List<string>();
-            public Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct) => Task.FromResult(new SpeechLine { Text = text });
+            /// <summary>Lines this device asked for on its own account, and lines it took from another device's clip.</summary>
+            public readonly List<string> Prepared = new List<string>(), PreparedShared = new List<string>();
+            public Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct) { Prepared.Add(text); return Task.FromResult(new SpeechLine { Text = text }); }
+            public Task<SpeechLine> PrepareSharedAsync(string text, StoryLanguage language, CancellationToken ct) { PreparedShared.Add(text); return Task.FromResult(new SpeechLine { Text = text }); }
             public Task PlayAsync(SpeechLine line, Action<double> onStart, CancellationToken ct) { Spoken.Add(line.Text); return Task.CompletedTask; }
             public void SkipCurrent() { }
             public void StopAll() { }
@@ -143,6 +146,19 @@ namespace HypaStories.Tests
             Assert.AreEqual("fire", attend);
             Assert.AreEqual(StoryLanguages.Lines("en").Resume[0], _aliceVoice.Spoken[2], "\"Now, where was I…\"");
             Assert.AreEqual("resume 4", _aliceStory.Calls[_aliceStory.Calls.Count - 1]);
+        }
+
+        [Test] public void TheOtherPlayersAnswer_IsTakenFromTheirClip_NeverAskedForAgain()
+        {
+            HostAndGuest();
+            _aliceStory.Reach(4);
+            Assert.IsTrue(_bob.RequestAsk());
+            _bob.OnLocalSentence(0, "The drum was a gift.", false);
+            _bob.OnLocalSentence(1, "Nobody else could play it.", true);
+            // the asker's device asks Hypa for these sentences and shares them; the host plays that clip
+            CollectionAssert.AreEqual(new[] { "The drum was a gift.", "Nobody else could play it." }, _aliceVoice.PreparedShared);
+            CollectionAssert.DoesNotContain(_aliceVoice.Prepared, "The drum was a gift.");
+            CollectionAssert.DoesNotContain(_aliceVoice.Prepared, "Nobody else could play it.");
         }
 
         [Test] public void TheHostAsks_TheGuestHearsTheAnswer_ThenFollowsTheClockAgain()
