@@ -143,6 +143,6 @@ started by the guest, and the guest leaving mid-game (the host still gets a resu
 - Android and iOS use REST (no Firebase Unity SDK in the project): presence is a 3-second heartbeat, so a dropped player shows as
   away after about 10 s rather than at once, and poses are separate HTTP writes (10 a second at most).
 - A line is asked of Hypa once and both devices play that clip. If the clip does not reach a device (the upload failed or the connection is
-  slow), that device waits 8 s (20 s for an answer) and then asks Hypa itself, in the room's voice. Needs the database rules with
+  slow), that device waits 8 s (40 s for an answer) and then asks Hypa itself, in the room's voice. Needs the database rules with
   `audio` and `audioIndex` (`firebase deploy --only database`); without them the room refuses the first clip, both devices notice at once and each speaks the story itself (two voices, but never silent).
 - One story language per room (the host's).

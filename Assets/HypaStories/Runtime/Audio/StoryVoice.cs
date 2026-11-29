@@ -47,8 +47,8 @@ namespace HypaStories
         /// only after it has put its clip in the room, so this is only for a clip that never made it.
         /// </summary>
         public const int ReceiveWaitMs = 8000;
-        /// <summary>How long a clip of another player's answer may take: that player's device is still asking Hypa for it (up to the proxy's 20 s).</summary>
-        public const int RelayWaitMs = 20000;
+        /// <summary>How long a clip of another player's answer may take: that player's device is still asking Hypa for it (the proxy waits 40 s).</summary>
+        public const int RelayWaitMs = 40000;
         /// <summary>How long the host holds a line back for its clip to reach the room, so the other device has it when the line starts.</summary>
         public const int PublishWaitMs = 6000;
         /// <summary>How long to look at the room for its voice before this device speaks first in a language.</summary>

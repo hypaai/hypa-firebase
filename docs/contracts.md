@@ -230,7 +230,7 @@ the room (`IRoomSync.PublishAudioAsync`, `ListAudioAsync`, `GetAudioAsync`; `Voi
   that appeared. No stream of its own; a dropped connection is the next look.
 - The clips carry the model and voice that spoke. A device that has to speak a language asks for that voice first (the earliest clip in the
   room, so every device agrees), so a host that takes over mid-story keeps the voice, and a line is a room clip it already has is taken, not asked again.
-- If a clip has not come, the device asks Hypa itself, in the room's voice, rather than lose the line: after 8 s for a story line, 20 s for
+- If a clip has not come, the device asks Hypa itself, in the room's voice, rather than lose the line: after 8 s for a story line, 40 s for
   another player's answer (their device is still asking Hypa). If the clip lands first, it is the one played. A clip the room refuses is
   logged once and the line still plays on the device that made it. If nothing was ever shared there is no room voice to follow, and that
   device uses its own.

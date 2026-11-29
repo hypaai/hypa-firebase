@@ -361,7 +361,7 @@ namespace HypaStories.Tests
             HostAndGuest();
             Run(_alice.PrepareNarrationAsync(LineA, Yo, CancellationToken.None)); // the host learns the refusal
             var relayed = _alice.PrepareSharedAsync(LineC, Yo, CancellationToken.None);
-            Assert.IsTrue(relayed.IsCompleted, "no 20 s wait");
+            Assert.IsTrue(relayed.IsCompleted, "no 40 s wait");
             Assert.IsNotNull(Run(relayed).Clip);
         });
 

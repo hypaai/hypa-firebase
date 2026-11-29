@@ -330,7 +330,7 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
   `PublishAudioAsync`, `ListAudioAsync`, `GetAudioAsync` in the Fake, web bridge and REST clients); the guest plays it. The asker does the
   same for an answer's sentences. `VoiceShare` and `StoryVoice` carry it; `docs/contracts.md` section 4 ("Shared voice") has the rules.
 - It holds in odd conditions: the host's line waits (at most 6 s) for its clip to reach the room; a host that takes over mid-story takes the
-  clips the room already has and keeps its voice; a clip that does not arrive in 8 s (20 s for an answer) is spoken by the device itself
+  clips the room already has and keeps its voice; a clip that does not arrive in 8 s (40 s for an answer) is spoken by the device itself
   in the room's voice; a guest with no Hypa proxy still plays the host's clips; a failed share never stops the line.
 - Only one question at a time: while another player's question is on, the Ask button is dimmed for everyone else and a tap says who is
   asking (`CircleSession.AskLocked`), so Hypa is never asked twice for the same moment.
