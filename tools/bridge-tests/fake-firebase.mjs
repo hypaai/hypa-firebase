@@ -29,6 +29,11 @@ export function reset() {
     disconnects: [],      // [app, path]
     signOuts: [],         // app names
     appChecks: [],        // [app name, site key] for each initializeAppCheck
+    docs: {},             // Firestore path -> document (what a transaction reads)
+    cache: {},            // a possibly stale local cache; an offline save must not write this over docs
+    txCode: null,         // when set, runTransaction fails with this code
+    txHold: null,         // a promise runTransaction waits on, so a test can queue another save mid-send
+    txTail: null,         // transactions run one after another
   });
 }
 reset();
@@ -84,8 +89,9 @@ export async function signInAnonymously(auth) {
 }
 export async function signOut(auth) { fake.signOuts.push(auth.app.name); auth.currentUser = null; }
 export async function linkWithPopup() {}
-export class GoogleAuthProvider {}
-export class OAuthProvider {}
+export async function signInWithCredential() {}
+export class GoogleAuthProvider { static credentialFromError() { return null; } }
+export class OAuthProvider { static credentialFromError() { return null; } }
 export function initializeAppCheck(app, options) { fake.appChecks.push([app.name, options?.provider?.siteKey]); return {}; }
 export class ReCaptchaEnterpriseProvider { constructor(siteKey) { this.siteKey = siteKey; } }
 export async function getToken() { return { token: "app-check" }; }
@@ -95,13 +101,32 @@ export function initializeFirestore() { return {}; }
 export function connectFirestoreEmulator() {}
 export function persistentLocalCache() {}
 export function persistentMultipleTabManager() {}
-export function doc() {}
-export async function getDoc() { return { exists: () => false }; }
-export async function getDocFromCache() { return null; }
-export async function setDoc() {}
+const snap = (data) => ({ exists: () => data != null, data: () => data });
+export function doc(_db, ...parts) { return { path: parts.join("/") }; }
+export async function getDoc(ref) { return snap(ref && fake.docs[ref.path]); }
+export async function getDocFromCache(ref) {
+  if (ref && fake.cache && Object.prototype.hasOwnProperty.call(fake.cache, ref.path)) return snap(fake.cache[ref.path]);
+  return getDoc(ref);
+}
+export async function setDoc(ref, data) { if (ref) fake.docs[ref.path] = data; }
+export async function runTransaction(_db, update) {
+  if (fake.txCode) throw err(fake.txCode);
+  if (fake.txHold) await fake.txHold;
+  const run = (fake.txTail || Promise.resolve()).then(async () => {
+    let written = null;
+    await update({
+      async get(ref) { return snap(fake.docs[ref.path]); },
+      set(ref, data) { written = [ref.path, data]; },
+    });
+    if (written) fake.docs[written[0]] = written[1];
+  });
+  fake.txTail = run.then(() => {}, () => {});
+  return run;
+}
 export function onSnapshot() { return () => {}; }
 export function collection() {}
 export async function addDoc() {}
+export async function getDocs() { return { docs: [] }; }
 export function getRemoteConfig() {}
 export async function ensureInitialized() {}
 export async function fetchAndActivate() {}

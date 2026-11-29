@@ -13,6 +13,14 @@ const me = { name: "Ada", platform: "web" };
 
 let loads = 0, warnings = [], events = [];
 console.warn = (m) => warnings.push(String(m));
+const stored = new Map();
+globalThis.localStorage = {
+  get length() { return stored.size; },
+  key: (i) => [...stored.keys()][i] ?? null,
+  getItem: (k) => (stored.has(k) ? stored.get(k) : null),
+  setItem: (k, v) => stored.set(k, String(v)),
+  removeItem: (k) => stored.delete(k),
+};
 
 /** A fresh bridge (module state and all), initialised against the fake. */
 async function bridge(config = {}) {
@@ -33,7 +41,7 @@ function seedRoom(code = "HJKLM", players = { friend: { name: "F", platform: "we
   seed("rooms/" + code, { host: "friend", storyId: "s1", language: "yo", state: "lobby", createdAt, players });
 }
 
-beforeEach(() => { reset(); warnings = []; events = []; });
+beforeEach(() => { reset(); stored.clear(); warnings = []; events = []; });
 
 describe("the player's own identity", () => {
   it("an anonymous player with a working token hosts as themselves, and no link is written", async () => {
@@ -542,5 +550,158 @@ describe("App Check on a local page (the debug token)", () => {
     onPage("localhost");
     await bridge({ recaptchaEnterpriseSiteKey: "real-key" });
     assert.equal(globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN, true);
+  });
+});
+
+describe("story results", () => {
+  it("a later save keeps the higher score and a finished story", async () => {
+    const c = await bridge();
+    await c("saveStory", { storyId: "s", finished: false, bestGameScore: 80, gamePlays: 1, updatedAt: 1 });
+    await c("saveStory", { storyId: "s", finished: true, bestGameScore: 0, gamePlays: 0, lastLineId: "end", updatedAt: 2 });
+    const saved = await c("getStory", { storyId: "s" });
+    assert.equal(saved.bestGameScore, 80);
+    assert.equal(saved.finished, true);
+    assert.equal(saved.lastLineId, "end");
+    assert.equal(saved.gamePlays, 1);
+  });
+
+  it("an offline save waits, then merges with the server copy", async () => {
+    fake.docs["users/player/stories/s"] = { storyId: "s", finished: true, bestGameScore: 80, gamePlays: 3, updatedAt: 5, lastLineId: "end" };
+    fake.cache["users/player/stories/s"] = { storyId: "s", finished: false, bestGameScore: 10, gamePlays: 1, updatedAt: 1 };
+    fake.txCode = "unavailable";
+    const c = await bridge();
+    await c("saveStory", { storyId: "s", finished: false, bestGameScore: 20, gamePlays: 1, updatedAt: 2 });
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 80, "the stale cache was not written over the server");
+    assert.equal(fake.docs["users/player/stories/s"].finished, true);
+    fake.txCode = null;
+    await c("saveStory", { storyId: "s", finished: false, bestGameScore: 20, gamePlays: 1, updatedAt: 3 });
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 80);
+    assert.equal(fake.docs["users/player/stories/s"].finished, true);
+    assert.equal(fake.docs["users/player/stories/s"].lastLineId, "end");
+  });
+
+  it("an offline save is still there after a reload", async () => {
+    fake.docs["users/player/stories/s"] = { storyId: "s", finished: false, bestGameScore: 80, gamePlays: 1, updatedAt: 1 };
+    fake.txCode = "unavailable";
+    const c = await bridge();
+    await c("saveStory", { storyId: "s", finished: true, bestGameScore: 100, gamePlays: 2, lastLineId: "end", updatedAt: 4 });
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 80, "nothing is written while offline");
+    const queued = [...stored.values()].map(JSON.parse);
+    assert.equal(queued[0].result.bestGameScore, 100);
+    assert.equal(queued[0].result.finished, true);
+    const server = fake.docs["users/player/stories/s"];
+    reset(); // a new page: Firebase apps start over, the saved queue and the server document stay
+    fake.docs["users/player/stories/s"] = server;
+    const reloaded = await bridge();
+    const saved = await reloaded("getStory", { storyId: "s" });
+    assert.equal(saved.bestGameScore, 100);
+    assert.equal(saved.finished, true);
+    assert.equal(saved.lastLineId, "end");
+    for (let i = 0; i < 20 && stored.size; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.equal(stored.size, 0);
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 100, "the queued result reached the server");
+  });
+
+  // Separate module instances model tabs; their Firebase apps are separate, while storage and server docs are shared.
+  async function anotherTab() {
+    fake.apps = [];
+    fake.auths = {};
+    return bridge();
+  }
+
+  async function waitForQueue() {
+    for (let i = 0; i < 50 && stored.size; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.equal(stored.size, 0, "all persisted entries were acknowledged");
+  }
+
+  it("two offline tabs preserve both results across closing and reopening", async () => {
+    const a = await bridge();
+    const b = await anotherTab();
+    fake.txCode = "unavailable";
+    await a("saveStory", { storyId: "s", finished: true, bestGameScore: 100, gamePlays: 2, updatedAt: 2 });
+    await b("saveStory", { storyId: "s", finished: false, bestGameScore: 20, gamePlays: 1, updatedAt: 3 });
+    await b("saveStory", { storyId: "other", finished: true, bestGameScore: 30, gamePlays: 1, updatedAt: 4 });
+    assert.equal(stored.size, 3, "each tab's saves have their own durable entries");
+    reset(); // both tabs close, and a fresh page opens online with only shared storage left
+    const reopened = await bridge();
+    await waitForQueue();
+    const saved = await reopened("getStory", { storyId: "s" });
+    assert.equal(saved.bestGameScore, 100);
+    assert.equal(saved.finished, true);
+    assert.equal((await reopened("getStory", { storyId: "other" })).bestGameScore, 30);
+  });
+
+  it("acknowledging one tab's send cannot erase another tab's offline save", async () => {
+    const a = await bridge();
+    const b = await anotherTab();
+    let release;
+    fake.txHold = new Promise((r) => { release = r; });
+    const first = a("saveStory", { storyId: "s", finished: false, bestGameScore: 10, gamePlays: 1, updatedAt: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    fake.txCode = "unavailable"; // tab B's send fails while tab A's already-started send can still succeed
+    await b("saveStory", { storyId: "s", finished: true, bestGameScore: 100, gamePlays: 2, updatedAt: 2 });
+    release();
+    await first;
+    assert.equal(stored.size, 1, "acknowledging A leaves B's unsent entry intact");
+    const server = fake.docs["users/player/stories/s"];
+    reset(); // close both tabs and recover only what was persisted
+    fake.docs["users/player/stories/s"] = server;
+    await bridge();
+    await waitForQueue();
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 100);
+    assert.equal(fake.docs["users/player/stories/s"].finished, true);
+  });
+
+  it("restores another account's queued result without sending or deleting it", async () => {
+    fake.txCode = "unavailable";
+    const a = await bridge();
+    await a("saveStory", { storyId: "s", finished: true, bestGameScore: 100, gamePlays: 1, updatedAt: 1 });
+    reset();
+    fake.mainUser = { uid: "other-account", isAnonymous: false };
+    const b = await bridge();
+    assert.equal((await b("getStory", { storyId: "s" })), null);
+    assert.equal(stored.size, 1, "the previous account's save is retained");
+    assert.equal(fake.docs["users/player/stories/s"], undefined);
+    reset();
+    await bridge();
+    await waitForQueue();
+    assert.equal(fake.docs["users/player/stories/s"].bestGameScore, 100);
+  });
+
+  it("start-up does not wait for a queued result to send", async () => {
+    localStorage.setItem("hypa.stories.pending", JSON.stringify({ "player\ns": { storyId: "s", finished: true, bestGameScore: 50, gamePlays: 1, updatedAt: 4 } }));
+    let release;
+    fake.txHold = new Promise((r) => { release = r; }); // the send hangs, as an offline transaction can
+    const c = await bridge(); // init resolved while the send is still waiting
+    const saved = await c("getStory", { storyId: "s" });
+    assert.equal(saved.bestGameScore, 50, "a read includes the queued result");
+    assert.equal(fake.docs["users/player/stories/s"], undefined, "the send was still waiting");
+    release();
+  });
+
+  it("a save that arrives while another is sending is sent too", async () => {
+    let release;
+    fake.txHold = new Promise((r) => { release = r; });
+    const c = await bridge();
+    const first = c("saveStory", { storyId: "s", finished: false, bestGameScore: 10, gamePlays: 1, updatedAt: 1 });
+    await new Promise((r) => setTimeout(r, 20));
+    const second = c("saveStory", { storyId: "s", finished: true, bestGameScore: 40, gamePlays: 1, lastLineId: "end", updatedAt: 2 });
+    release();
+    await Promise.all([first, second]);
+    const saved = fake.docs["users/player/stories/s"];
+    assert.equal(saved.bestGameScore, 40);
+    assert.equal(saved.finished, true);
+    assert.equal(saved.lastLineId, "end");
+  });
+
+  it("two saves at once keep the higher score", async () => {
+    const c = await bridge();
+    await Promise.all([
+      c("saveStory", { storyId: "s", finished: false, bestGameScore: 80, gamePlays: 2, updatedAt: 1 }),
+      c("saveStory", { storyId: "s", finished: true, bestGameScore: 40, gamePlays: 1, lastLineId: "end", updatedAt: 2 }),
+    ]);
+    const saved = await c("getStory", { storyId: "s" });
+    assert.equal(saved.bestGameScore, 80);
+    assert.equal(saved.finished, true);
   });
 });

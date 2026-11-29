@@ -4,12 +4,12 @@
 // Tokens are returned to C# only; nothing here logs a token.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
 import {
-  getAuth, connectAuthEmulator, onAuthStateChanged, signInAnonymously, signOut, linkWithPopup, GoogleAuthProvider, OAuthProvider,
+  getAuth, connectAuthEmulator, onAuthStateChanged, signInAnonymously, signOut, linkWithPopup, signInWithCredential, GoogleAuthProvider, OAuthProvider,
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app-check.js";
 import {
-  initializeFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocFromCache, setDoc, onSnapshot,
-  collection, addDoc,
+  initializeFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocFromCache, setDoc, runTransaction, onSnapshot,
+  collection, addDoc, getDocs,
 } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 import {
   getRemoteConfig, ensureInitialized, fetchAndActivate, getAll,
@@ -45,15 +45,17 @@ let known = null, pendingSave = null, unwatch = null;
 function init(config, ctx) {
   sendEvent = ctx.event;
   usingEmulators = config.emulators === true;
+  // Google sign-in (Sign in to sync) needs an auth domain; the emulators serve its popup themselves, so any name will do.
+  if (usingEmulators && !config.firebase.authDomain) config.firebase.authDomain = config.firebase.projectId + ".firebaseapp.com";
   firebaseConfig = config.firebase;
   // the circle identity's app needs App Check too; on a local page the debug token stands in for a missing site key
   appCheckSiteKey = config.recaptchaEnterpriseSiteKey || (!config.emulators && isLocalPage() && config.appCheckDebugToken ? "debug-token-only" : null);
   if (config.roomTimeoutMs > 0) tokenMs = writeMs = config.roomTimeoutMs; // tests only
   if (config.roomHandoverWaitMs >= 0) handoverWaitMs = config.roomHandoverWaitMs; // tests only
   const app = initializeApp(config.firebase);
-  // The emulators do not check App Check, so it stays off there. The real project from a local page (?firebase=live) uses the
-  // App Check debug provider: the shared token from tools/appcheck-debug.py if the local config has one (registered for every
-  // platform), else a token the SDK prints in the console for you to register. Never on a public page.
+  // The emulators do not check App Check, so it stays off there. The real project from a local page uses the App Check debug
+  // provider: the shared token from tools/appcheck-debug.py if the local config has one (registered for every platform), else a
+  // token the SDK prints in the console for you to register. Never on a public page.
   if (!config.emulators) {
     const local = isLocalPage();
     if (local) self.FIREBASE_APPCHECK_DEBUG_TOKEN = config.appCheckDebugToken || true;
@@ -82,18 +84,33 @@ function init(config, ctx) {
     rtdb = getDatabase(app);
     if (config.emulators) connectDatabaseEmulator(rtdb, location.hostname, 9000);
     onValue(ref(rtdb, ".info/serverTimeOffset"), (s) => sendEvent("roomOffset", s.val() || 0));
-    onValue(ref(rtdb, ".info/connected"), (s) => { if (s.val() === true && room && room.db === rtdb) rejoinPresence(); });
+    onValue(ref(rtdb, ".info/connected"), (s) => {
+      if (s.val() !== true) return;
+      flushStories(); // a story result queued offline merges with the server copy once the connection is back
+      if (room && room.db === rtdb) rejoinPresence();
+    });
   }
   rc = getRemoteConfig(app);
   ai = getAI(app, { backend: new GoogleAIBackend() });
+  let accountUid;
   onAuthStateChanged(auth, (user) => {
-    sendEvent("uid", user ? user.uid : null);
+    const next = user ? user.uid : null;
+    const previous = accountUid;
+    accountUid = next;
+    sendEvent("uid", next);
     watchProgress(user);
-    if (user && pendingSave) { const p = pendingSave; pendingSave = null; writeProgress(user, p); }
+    if (user) ready.then(() => flushStories()).catch(() => {});
+    // A save made before the first sign-in belongs to that first account. A later switch must not copy it onto Google.
+    if (!pendingSave) return;
+    if (user && (previous == null || previous === next)) { const p = pendingSave; pendingSave = null; writeProgress(user, p); }
+    else if (previous && next !== previous) pendingSave = null;
   });
+  if (typeof self.addEventListener === "function") self.addEventListener("online", () => flushStories());
   // Resolves once the cached user (if any) is restored, so a returning player keeps their anonymous uid.
   ready = auth.authStateReady();
-  return ready.then(() => null);
+  // A score saved offline in an earlier visit merges now that the page is open. Not awaited: offline, a transaction can
+  // take a long time to give up, and sign-in (so the whole game's Firebase start) must not wait for it.
+  return ready.then(() => { flushStories().catch(() => {}); return null; });
 }
 
 /** This machine or the local network (HypaConfig.IsLocalHost): the only pages that may use an App Check debug token. */
@@ -129,17 +146,29 @@ async function user() {
   return auth.currentUser;
 }
 
+// Sign in to sync (G08): links this device's anonymous account to Google or Apple, so its progress stays. When that account
+// already has a player (signed in on another device first), this device switches to it, so both share one save; what this
+// anonymous account saved stays on this device only. Returns "linked" or "switched".
 async function link({ provider }) {
   const u = await user();
   const p = provider === "google.com" ? new GoogleAuthProvider() : new OAuthProvider(provider);
   try {
     await linkWithPopup(u, p);
+    return "linked";
   } catch (e) {
-    // Linking must never swap the player for another account and lose this one's progress.
-    if (e.code === "auth/credential-already-in-use") throw new BridgeError("already_linked", "That account already belongs to another player.");
-    throw e;
+    if (e.code !== "auth/credential-already-in-use") throw e;
+    const credential = provider === "google.com" ? GoogleAuthProvider.credentialFromError(e) : OAuthProvider.credentialFromError(e);
+    if (!credential) throw e;
+    await signInWithCredential(auth, credential);
+    return "switched";
   }
-  return null;
+}
+
+/** Who is signed in: { anonymous, email }, or null before sign-in. */
+async function account() {
+  await ready;
+  const u = auth.currentUser;
+  return u ? { anonymous: u.isAnonymous, email: u.email || "" } : null;
 }
 
 async function appCheckToken() {
@@ -187,9 +216,13 @@ function see(updatedAt) {
 
 async function saveProgress(p) {
   see(p.updatedAt);
+  const at = auth.currentUser ? auth.currentUser.uid : null;
   await ready;
-  if (auth.currentUser) { writeProgress(auth.currentUser, p); return null; }
-  // Not signed in yet (first launch, maybe offline): keep the newest save and write it once sign-in succeeds.
+  const u = auth.currentUser;
+  // The account changed while this save was waiting: it belongs to the previous one, so it is not written.
+  if (at !== null && (!u || u.uid !== at)) return null;
+  if (u) { writeProgress(u, p); return null; }
+  // Not signed in yet (first launch, maybe offline): keep the newest save and write it once the first sign-in succeeds.
   pendingSave = p;
   signInAnonymously(auth).catch(() => {});
   return null;
@@ -207,6 +240,9 @@ async function loadProfile() {
 
 async function saveProfile(p) {
   const u = await user();
+  // Sign in to sync can switch accounts while this write was waiting. The character it carries belongs to the previous
+  // account, so it must not replace the one now signed in.
+  if (!auth.currentUser || auth.currentUser.uid !== u.uid) return null;
   setDoc(profileRef(u), p).catch((e) => console.warn("Hypa: profile not saved (" + e.code + ")."));
   return null;
 }
@@ -785,6 +821,164 @@ async function roomSetClock({ clock }) {
   await set(roomRef("clock"), { lineIndex: Math.max(0, clock.lineIndex | 0), startedAtServerMs: clock.startedAtServerMs, paused: !!clock.paused });
   return null;
 }
+// Story results and saved words (G08): users/{uid}/stories/{storyId} and users/{uid}/words/{wordId}. Reads fall back to the
+// local cache offline. A story result is merged in a transaction, so two saves keep the higher score. Offline, the result
+// is kept in localStorage and that merge runs once the connection is back, including after a reload. Writing the cache
+// now would replace another device's higher score.
+async function readDoc(ref) {
+  try { return await getDoc(ref); } catch { return await getDocFromCache(ref).catch(() => null); }
+}
+
+async function getStory({ storyId }) {
+  const uid = (await user()).uid;
+  const snap = await readDoc(doc(db, "users", uid, "stories", storyId));
+  // A result still waiting to be sent (offline, or sending now) counts too, so a read never goes back on it.
+  loadPending();
+  return mergeStory(snap && snap.exists() ? snap.data() : null, pendingStory(uid, storyId));
+}
+
+// Same rules as StoryResult.Merge: a later write must not wipe a higher score or a finished story.
+function mergeStory(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const newer = (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
+  const merged = {
+    storyId: a.storyId || b.storyId,
+    finished: !!(a.finished || b.finished),
+    bestGameScore: Math.max(a.bestGameScore | 0, b.bestGameScore | 0),
+    gamePlays: Math.max(a.gamePlays | 0, b.gamePlays | 0),
+    updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0),
+  };
+  if (newer.lastLineId) merged.lastLineId = newer.lastLineId;
+  return merged;
+}
+
+// Each pending save has an immutable, unique storage entry. Tabs may send the same entry (the server merge is
+// idempotent), but acknowledge only that entry: they never replace or clear another tab's queue.
+const PENDING_KEY = "hypa.stories.pending"; // the old whole-queue format, migrated below
+const PENDING_PREFIX = PENDING_KEY + ".";
+const pendingStories = new Map(); // storage key -> { uid, result }
+
+function storyStore() {
+  try {
+    const store = globalThis.localStorage;
+    if (store && typeof store.getItem === "function") return store;
+  } catch { /* a private window can refuse storage */ }
+  return null;
+}
+
+function loadPending() {
+  const store = storyStore();
+  if (!store) return;
+  // Preserve saves from the previous format. Deterministic migration keys let two tabs migrate the same queue safely.
+  try {
+    const legacy = JSON.parse(store.getItem(PENDING_KEY) || "null");
+    if (legacy && typeof legacy === "object") {
+      for (const [key, result] of Object.entries(legacy)) {
+        const split = key.indexOf("\n");
+        if (split <= 0 || !result || !result.storyId) continue;
+        const id = PENDING_PREFIX + "legacy." + encodeURIComponent(key);
+        if (!store.getItem(id)) store.setItem(id, JSON.stringify({ uid: key.slice(0, split), result }));
+      }
+      store.removeItem(PENDING_KEY); // only after all entries have been persisted
+    }
+  } catch { /* leave an unreadable or unwritable legacy queue intact */ }
+  // Read again on each flush/read, since another tab may have queued a result since this page opened.
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const id = store.key(i);
+      if (!id || !id.startsWith(PENDING_PREFIX)) continue;
+      try {
+        const entry = JSON.parse(store.getItem(id));
+        if (entry && typeof entry.uid === "string" && entry.uid && entry.result && entry.result.storyId) pendingStories.set(id, entry);
+      } catch { /* one malformed entry must not hide the other saves */ }
+    }
+  } catch { /* storage can become unavailable after opening the page */ }
+}
+
+function pendingStory(uid, storyId) {
+  let result = null;
+  for (const entry of pendingStories.values()) {
+    if (entry.uid === uid && entry.result.storyId === storyId) result = mergeStory(result, entry.result);
+  }
+  return result;
+}
+
+function queueStory(uid, result) {
+  loadPending();
+  const nonce = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+  const id = PENDING_PREFIX + nonce;
+  const entry = { uid, result: { ...result } };
+  pendingStories.set(id, entry);
+  try { storyStore()?.setItem(id, JSON.stringify(entry)); }
+  catch { /* storage full: the in-memory queue still retries this visit */ }
+  if (flushing) flushAgain = true;
+}
+
+function acknowledgeStory(id) {
+  pendingStories.delete(id);
+  try { storyStore()?.removeItem(id); }
+  catch { /* a later visit can resend this immutable entry safely */ }
+}
+
+let flushing = null;
+let flushAgain = false;
+
+async function sendPending() {
+  await ready;
+  const uid = auth.currentUser?.uid;
+  if (!uid) return true;
+  for (const [id, entry] of [...pendingStories]) {
+    if (entry.uid !== uid) continue; // keep another account's saves until that account signs in again
+    const story = doc(db, "users", uid, "stories", entry.result.storyId);
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(story);
+        tx.set(story, mergeStory(snap.exists() ? snap.data() : null, entry.result));
+      });
+      acknowledgeStory(id);
+    } catch (e) {
+      if (e.code !== "unavailable") console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
+      return false; // retain the entry on failure, including an account switch during the send
+    }
+  }
+  return true;
+}
+
+function flushStories() {
+  loadPending();
+  if (flushing) { flushAgain = true; return flushing; }
+  flushing = (async () => {
+    // A result saved while a send is in flight is not in that send. Loop until the queue caught up, or the network is down.
+    do {
+      flushAgain = false;
+      if (!await sendPending()) return;
+    } while (flushAgain && pendingStories.size);
+  })().finally(() => { flushing = null; });
+  return flushing;
+}
+
+async function saveStory(result) {
+  const u = await user();
+  if (!auth.currentUser || auth.currentUser.uid !== u.uid) return null;
+  queueStory(u.uid, result);
+  await flushStories();
+  return null;
+}
+
+async function listWords() {
+  const ref = collection(db, "users", (await user()).uid, "words");
+  let snap;
+  try { snap = await getDocs(ref); } catch { return []; }
+  return snap.docs.map((d) => d.data());
+}
+
+async function saveWord({ id, word }) {
+  const u = await user();
+  setDoc(doc(db, "users", u.uid, "words", id), word).catch((e) => console.warn("Hypa: word not saved (" + e.code + ")."));
+  return null;
+}
+
 async function roomUpdateMe({ me }) {
   inRoom();
   room.me = { ...room.me, name: me.name ?? room.me.name, platform: me.platform ?? room.me.platform, handUp: !!me.handUp };
@@ -815,8 +1009,8 @@ async function roomTakeOver() {
 }
 
 const methods = {
-  init, signIn, link, idToken: async () => (await user()).getIdToken(), appCheckToken,
-  loadProgress, saveProgress, loadProfile, saveProfile, fetchFlags, generate, stream, generateTurn, logRoute, nanoStatus, nanoDownload,
+  init, signIn, link, account, idToken: async () => (await user()).getIdToken(), appCheckToken,
+  loadProgress, saveProgress, loadProfile, saveProfile, getStory, saveStory, listWords, saveWord, fetchFlags, generate, stream, generateTurn, logRoute, nanoStatus, nanoDownload,
   liveStart, liveSend, liveTool, liveHold,
   roomCreate, roomJoin, roomLeave, roomSetState, roomSetStory, roomSetClock, roomUpdateMe, roomPose, roomAnswer, roomGame, roomTakeOver,
 };

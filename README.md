@@ -45,6 +45,20 @@ The intended flow is local inference through the supported Firebase AI Logic pla
 
 **On-device AI on the web:** use desktop Chrome 139 or newer. Enable `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`, restart Chrome, then select **Get on-device AI** on Home to download the model once. Safari, Firefox and phones use Gemini in the cloud. Auth identifies users, App Check attests clients, and a server proxy owns the Hypa credential. WebGL requires browser bridges for supported Firebase APIs and browser-compatible networking. A Quest-only submission does not satisfy the listed phone/web platform requirement.
 
+### Run the web build against the real Firebase project
+
+`localhost:5002` alone uses the emulators. To use the real `hypa-firebase` project from your machine:
+
+1. Put the web config (Firebase console → Project settings → Hypa Stories Web) in `Assets/HypaFirebase/Resources/hypa_client_config_local.json` with `proxyBaseUrl` blank, then `tools/build.sh web`.
+2. In the Firebase console, App Check → Apps → Hypa Stories Web → ⋮ → **Manage debug tokens** → **Generate token**, named after you.
+3. Save it in `.env.local` at the repository root (git-ignored, like `functions/.secret.local`):
+   ```sh
+   echo 'APPCHECK_DEBUG_TOKEN=<your token>' > .env.local
+   ```
+4. Run `PORT=5002 node tools/live-web.mjs` and open `http://localhost:5002/?firebase=live`.
+
+`tools/live-web.mjs` serves `Builds/Web` and forwards `/hypa/*` (the storyteller's voice) to the deployed proxy, which only answers its own site. It hands the page your token as it serves it, so every browser, profile and Incognito window on your machine shares the one token; without it, each makes its own and each must be registered. The token never goes into the build, Git or the console log. Use one token per person, never commit or share it, and delete it in the console if it leaks. The deployed site (`https://hypa-firebase.web.app`) needs no token: App Check uses reCAPTCHA Enterprise there.
+
 Firebase CLI config targets the isolated `hypa-firebase` project from the supplied notes. No Firebase login, cloud change, deploy or hosting preview was performed. Database rules deny all access. See [setup and remaining work](docs/firebase-setup.md).
 
 ## Validation
