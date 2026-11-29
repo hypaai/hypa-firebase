@@ -22,7 +22,8 @@ async function nanoStatus() {
   }
 }
 
-const NANO_FIRST_CHUNK_MS = 6000;
+const NANO_FIRST_CHUNK_MS = 20000;
+let baseEntry = null; // { promise, ctrl, settled }
 
 function withTimeoutSignal(parentSignal, ms) {
   const ctrl = new AbortController();
@@ -62,11 +63,45 @@ async function waitForModel(operation, signal) {
   }
 }
 
-function createSession(signal) {
-  return self.LanguageModel.create({ ...ON_DEVICE, signal }).then(session => {
-    if (signal.aborted) { session.destroy(); throw signal.reason; }
-    return session;
-  });
+async function acquireSession(signal) {
+  if (!baseEntry) {
+    const ctrl = new AbortController();
+    const entry = { ctrl, settled: false, promise: null };
+    entry.promise = self.LanguageModel.create({ ...ON_DEVICE, signal: ctrl.signal })
+      .then(s => { entry.settled = true; return s; })
+      .catch(err => {
+        if (baseEntry === entry) baseEntry = null;
+        throw err;
+      });
+    baseEntry = entry;
+  }
+  const entry = baseEntry;
+  let base;
+  try {
+    base = await waitForModel(entry.promise, signal);
+  } catch (e) {
+    // If this entry is still pending (stalled creation), abort & evict it so the next call can retry cleanly.
+    if (baseEntry === entry && !entry.settled) {
+      baseEntry = null;
+      try { entry.ctrl.abort(e); } catch {}
+    }
+    throw e;
+  }
+  if (base && typeof base.clone === "function") {
+    try {
+      const cloned = await waitForModel(base.clone({ signal }), signal);
+      if (signal.aborted) { cloned.destroy(); throw signal.reason; }
+      return cloned;
+    } catch (e) {
+      if (signal.aborted) throw e;
+      // Only clear if this exact entry is still the cached base.
+      if (baseEntry === entry) baseEntry = null;
+      try { base.destroy(); } catch {}
+    }
+  }
+  const fresh = await waitForModel(self.LanguageModel.create({ ...ON_DEVICE, signal }), signal);
+  if (signal.aborted) { fresh.destroy(); throw signal.reason; }
+  return fresh;
 }
 
 async function generateNativeNano(prompt, parentSignal) {
@@ -75,7 +110,7 @@ async function generateNativeNano(prompt, parentSignal) {
   const gate = withTimeoutSignal(parentSignal, NANO_FIRST_CHUNK_MS);
   let session = null;
   try {
-    session = await waitForModel(createSession(gate.signal), gate.signal);
+    session = await acquireSession(gate.signal);
     const text = await waitForModel(session.prompt(prompt, { signal: gate.signal }), gate.signal);
     return text || "";
   } catch (e) {
@@ -97,7 +132,7 @@ async function streamNativeNano(prompt, emit, parentSignal) {
   let session = null;
   let emitted = 0;
   try {
-    session = await waitForModel(createSession(gate.signal), gate.signal);
+    session = await acquireSession(gate.signal);
     const stream = session.promptStreaming(prompt, { signal: gate.signal })[Symbol.asyncIterator]();
     for (;;) {
       const { value: chunk, done } = await waitForModel(stream.next(), gate.signal);

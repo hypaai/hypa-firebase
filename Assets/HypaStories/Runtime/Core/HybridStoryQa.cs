@@ -17,6 +17,7 @@ namespace HypaStories
         // Allow the cloud tiers and the Hypa fallback to finish within the player's overall deadline.
         public int DeadlineMs = 40000;
         public int OnDeviceTimeoutMs = 6000;
+        public int OfflineOnDeviceTimeoutMs = 20000;
         public string Mode => "hybrid";
 
         public RouteDecision Last { get; private set; }
@@ -89,10 +90,11 @@ namespace HypaStories
                 {
                     tried.Add(Key(route));
                     var isDevice = OnTheDevice(route);
+                    var deviceTimeoutMs = ctx.Online ? OnDeviceTimeoutMs : OfflineOnDeviceTimeoutMs;
                     using (var tierCts = isDevice ? CancellationTokenSource.CreateLinkedTokenSource(deadline.Token) : null)
                     using (var stopTier = isDevice ? new CancellationTokenSource() : null)
                     {
-                        if (isDevice) _ = CancelAfterWebSafe(tierCts, Math.Min(OnDeviceTimeoutMs, DeadlineMs), stopTier.Token);
+                        if (isDevice) _ = CancelAfterWebSafe(tierCts, Math.Min(deviceTimeoutMs, DeadlineMs), stopTier.Token);
                         var runToken = isDevice ? tierCts.Token : deadline.Token;
                         try
                         {
@@ -107,7 +109,7 @@ namespace HypaStories
                         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                         catch (OperationCanceledException) when (isDevice && said == 0 && !deadline.IsCancellationRequested)
                         {
-                            var timeoutEx = new TimeoutException($"on-device model timed out after {OnDeviceTimeoutMs / 1000} s");
+                            var timeoutEx = new TimeoutException($"on-device model timed out after {deviceTimeoutMs / 1000} s");
                             var next = Next(route, ctx, timeoutEx, lang.Name, tried, ask.NeedsTools, lang.Code);
                             Debug.LogWarning($"Hypa Stories: {route.Chip()} couldn't answer ({timeoutEx.Message}); {(next == null ? "no other way to answer" : "trying " + next.Chip())}.");
                             if (next == null)

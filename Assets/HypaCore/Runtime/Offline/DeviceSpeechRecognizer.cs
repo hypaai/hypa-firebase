@@ -119,12 +119,29 @@ namespace HypaCore.Offline
         /// <summary>Replace the active recognizer (pass null to restore the platform default).</summary>
         public static void Override(IDeviceSpeechRecognizer recognizer) => _override = recognizer;
 
+        /// <summary>
+        /// Probes (and on Chrome WebGL, optionally installs in the background while online) the on-device speech pack
+        /// for <paramref name="languageCode"/>. Safe no-op on platforms that manage packs natively.
+        /// </summary>
+        public static void WarmLanguage(string languageCode, bool installIfDownloadable = false)
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if (Current is WebDeviceSpeechRecognizer web)
+            {
+                var locale = DeviceSpeechLocale.ForLanguageCode(languageCode);
+                if (!string.IsNullOrEmpty(locale)) web.WarmLocale(locale, installIfDownloadable);
+            }
+#endif
+        }
+
         static IDeviceSpeechRecognizer CreateDefault()
         {
 #if UNITY_ANDROID && !UNITY_EDITOR
             return new AndroidDeviceSpeechRecognizer();
 #elif UNITY_IOS && !UNITY_EDITOR
             return new IosDeviceSpeechRecognizer();
+#elif UNITY_WEBGL && !UNITY_EDITOR
+            return new WebDeviceSpeechRecognizer();
 #else
             return new NoDeviceSpeechRecognizer();
 #endif
@@ -209,8 +226,8 @@ namespace HypaCore.Offline
         public void Cancel() => CancelCount++;
     }
 
-#if (UNITY_ANDROID || UNITY_IOS) && !UNITY_EDITOR
-    /// <summary>DontDestroyOnLoad receiver for UnitySendMessage callbacks from native Android/iOS speech plugins.</summary>
+#if (UNITY_ANDROID || UNITY_IOS || UNITY_WEBGL) && !UNITY_EDITOR
+    /// <summary>DontDestroyOnLoad receiver for UnitySendMessage callbacks from native Android/iOS and WebGL speech plugins.</summary>
     internal sealed class DeviceSpeechCallbackRunner : MonoBehaviour
     {
         public const string ObjectName = "HypaDeviceSpeechCallbackRunner";
@@ -220,6 +237,7 @@ namespace HypaCore.Offline
         Action<string> _onPartial;
         Action<string> _onFinal;
         Action<string> _onError;
+        Action<string, string> _onLocaleStatus;
 
         public static DeviceSpeechCallbackRunner Ensure()
         {
@@ -239,6 +257,8 @@ namespace HypaCore.Offline
             _onError = onError;
         }
 
+        public void BindLocaleStatus(Action<string, string> onLocaleStatus) => _onLocaleStatus = onLocaleStatus;
+
         public void Clear()
         {
             _onLevel = null;
@@ -247,7 +267,7 @@ namespace HypaCore.Offline
             _onError = null;
         }
 
-        // Invoked by UnitySendMessage from Android/iOS native plugin.
+        // Invoked by UnitySendMessage from Android/iOS/WebGL plugin.
         public void OnSpeechLevel(string value)
         {
             if (float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var level))
@@ -263,6 +283,14 @@ namespace HypaCore.Offline
         public void OnSpeechFinal(string text) => _onFinal?.Invoke(text?.Trim() ?? "");
 
         public void OnSpeechError(string errorCode) => _onError?.Invoke(errorCode ?? "unknown");
+
+        public void OnSpeechLocaleStatus(string payload)
+        {
+            if (string.IsNullOrEmpty(payload)) return;
+            var sep = payload.IndexOf('|');
+            if (sep <= 0) return;
+            _onLocaleStatus?.Invoke(payload.Substring(0, sep), payload.Substring(sep + 1));
+        }
     }
 #endif
 
@@ -525,6 +553,160 @@ namespace HypaCore.Offline
         {
             try { HypaOfflineSpeech_Cancel(); }
             catch (Exception e) { Debug.LogWarning("Hypa Offline Speech (iOS): cancel failed: " + e.Message); }
+        }
+    }
+#endif
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+    /// <summary>
+    /// WebGL on-device speech recognizer backed by <c>HypaDeviceSpeech.jslib</c> (Chrome's on-device
+    /// <c>SpeechRecognition</c> with <c>processLocally: true</c>). Strictly same-language; never uses cloud STT.
+    /// </summary>
+    public sealed class WebDeviceSpeechRecognizer : IDeviceSpeechRecognizer
+    {
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern void HypaDeviceSpeech_Init(string gameObjectName);
+
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern int HypaDeviceSpeech_IsAvailable();
+
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern int HypaDeviceSpeech_SupportsLanguage(string bcp47Locale);
+
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern void HypaDeviceSpeech_WarmLanguage(string bcp47Locale, int installIfDownloadable);
+
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern void HypaDeviceSpeech_Start(string gameObjectName, string bcp47Locale);
+
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern void HypaDeviceSpeech_Stop();
+
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        static extern void HypaDeviceSpeech_Cancel();
+
+        readonly Dictionary<string, string> _statuses = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        bool _initialized;
+
+        void EnsureInit()
+        {
+            if (_initialized) return;
+            _initialized = true;
+            var runner = DeviceSpeechCallbackRunner.Ensure();
+            runner.BindLocaleStatus((locale, status) => _statuses[locale] = status);
+            try
+            {
+                HypaDeviceSpeech_Init(DeviceSpeechCallbackRunner.ObjectName);
+                HypaDeviceSpeech_WarmLanguage("en-US", 0);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("Hypa Offline Speech (Web): init failed: " + e.Message);
+            }
+        }
+
+        public bool Available
+        {
+            get
+            {
+                EnsureInit();
+                try { return HypaDeviceSpeech_IsAvailable() != 0; }
+                catch (Exception) { return false; }
+            }
+        }
+
+        public void WarmLocale(string bcp47Locale, bool installIfDownloadable)
+        {
+            if (string.IsNullOrWhiteSpace(bcp47Locale) || !Available) return;
+            try { HypaDeviceSpeech_WarmLanguage(bcp47Locale.Trim(), installIfDownloadable ? 1 : 0); }
+            catch (Exception e) { Debug.LogWarning("Hypa Offline Speech (Web): warm failed: " + e.Message); }
+        }
+
+        public bool SupportsLanguage(string bcp47Locale)
+        {
+            if (!Available || string.IsNullOrWhiteSpace(bcp47Locale)) return false;
+            var locale = bcp47Locale.Trim();
+            if (_statuses.TryGetValue(locale, out var cached) && string.Equals(cached, "available", StringComparison.OrdinalIgnoreCase))
+                return true;
+            try { return HypaDeviceSpeech_SupportsLanguage(locale) != 0; }
+            catch (Exception) { return false; }
+        }
+
+        public Task<string> RecognizeOnceAsync(string bcp47Locale, Action<float> onLevel, Action<string> onPartial, CancellationToken ct)
+        {
+            if (ct.IsCancellationRequested)
+                return Task.FromCanceled<string>(ct);
+            if (!Available)
+                return Task.FromException<string>(new InvalidOperationException("Web on-device speech recognition is not available."));
+
+            var locale = bcp47Locale?.Trim() ?? "";
+            if (!SupportsLanguage(locale))
+                return Task.FromException<string>(new DeviceSpeechLocaleUnavailableException(locale, "language_unavailable"));
+
+            var tcs = new TaskCompletionSource<string>();
+            var runner = DeviceSpeechCallbackRunner.Ensure();
+            CancellationTokenRegistration reg = default;
+
+            void Finish(Action complete)
+            {
+                runner.Clear();
+                reg.Dispose();
+                onLevel?.Invoke(0f);
+                complete();
+            }
+
+            runner.Bind(
+                onLevel,
+                onPartial,
+                transcript => Finish(() => tcs.TrySetResult(transcript)),
+                errorCode => Finish(() =>
+                {
+                    if (string.Equals(errorCode, "no_match", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(errorCode, "speech_timeout", StringComparison.OrdinalIgnoreCase))
+                    {
+                        tcs.TrySetResult("");
+                    }
+                    else if (DeviceSpeechLocale.IsOfflinePackMissingError(errorCode))
+                    {
+                        tcs.TrySetException(new DeviceSpeechLocaleUnavailableException(locale, errorCode));
+                    }
+                    else
+                    {
+                        tcs.TrySetException(new InvalidOperationException($"Web speech recognition failed ({errorCode})."));
+                    }
+                }));
+
+            if (ct.CanBeCanceled)
+            {
+                reg = ct.Register(() =>
+                {
+                    Cancel();
+                    Finish(() => tcs.TrySetCanceled(ct));
+                });
+            }
+
+            try
+            {
+                HypaDeviceSpeech_Start(DeviceSpeechCallbackRunner.ObjectName, locale);
+            }
+            catch (Exception e)
+            {
+                Finish(() => tcs.TrySetException(e));
+            }
+
+            return tcs.Task;
+        }
+
+        public void Stop()
+        {
+            try { HypaDeviceSpeech_Stop(); }
+            catch (Exception) { }
+        }
+
+        public void Cancel()
+        {
+            try { HypaDeviceSpeech_Cancel(); }
+            catch (Exception) { }
         }
     }
 #endif

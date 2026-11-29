@@ -31,14 +31,21 @@ public final class HypaOfflineSpeech {
 
     private HypaOfflineSpeech() {}
 
+    private static boolean hasRecognizer(Context context) {
+        if (context == null) return false;
+        if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            return true;
+        }
+        return SpeechRecognizer.isRecognitionAvailable(context);
+    }
+
     public static boolean isAvailable() {
         try {
             Activity activity = UnityPlayer.currentActivity;
             if (activity == null) {
                 return false;
             }
-            Context context = activity.getApplicationContext();
-            return context != null && SpeechRecognizer.isRecognitionAvailable(context);
+            return hasRecognizer(activity.getApplicationContext());
         } catch (Throwable t) {
             return false;
         }
@@ -58,10 +65,14 @@ public final class HypaOfflineSpeech {
                 return false;
             }
             Context context = activity.getApplicationContext();
-            if (context == null || !SpeechRecognizer.isRecognitionAvailable(context)) {
+            if (context == null) {
                 return false;
             }
-            if (Build.VERSION.SDK_INT >= 31 && !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                    return false;
+                }
+            } else if (!SpeechRecognizer.isRecognitionAvailable(context)) {
                 return false;
             }
             String trimmed = localeTag.trim();
@@ -102,7 +113,7 @@ public final class HypaOfflineSpeech {
             public void run() {
                 try {
                     Context context = activity.getApplicationContext();
-                    if (context == null || !SpeechRecognizer.isRecognitionAvailable(context)) {
+                    if (!hasRecognizer(context)) {
                         send(gameObjectName, "OnSpeechError", "unavailable");
                         return;
                     }
@@ -113,7 +124,11 @@ public final class HypaOfflineSpeech {
 
                     destroyInternal();
                     sGameObjectName = gameObjectName;
-                    sRecognizer = SpeechRecognizer.createSpeechRecognizer(context);
+                    if (Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                        sRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context);
+                    } else {
+                        sRecognizer = SpeechRecognizer.createSpeechRecognizer(context);
+                    }
                     if (sRecognizer == null) {
                         send(gameObjectName, "OnSpeechError", "unavailable");
                         return;
