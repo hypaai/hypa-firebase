@@ -29,7 +29,8 @@ Without a Realtime Database URL in the config, every platform plays on `FakeRoom
    0.5 s ahead in server time; both start at that moment, the guest playing the host's clip.
 4. Either raises a hand (Quest) or taps **Ask** (Q / H in the editor). The lower seat wins if both do at once. The storyteller turns to
    the asker, both stop, the asker's device answers and shares the speech of each sentence as it makes it, the other device plays those clips,
-   then "Now, where was I…" and the story carries on together. While one player's question is on, the other's Ask button is dimmed.
+   then "Now, where was I…" and the story carries on together. While one player's question is on, the other's Ask button is dimmed; while
+   their answer is being spoken it reads **Skip** and skips the sentence being said on that device.
 5. Leaving: the story's back button. If the host leaves or drops for more than 10 s, the other player takes the room and carries on.
 
 Only the host's pause, previous and next buttons work; the guest follows.
@@ -55,6 +56,9 @@ Open `http://localhost:5002`. With `bake` done once, every rebuild stays live: a
 `appcheck-debug.py web` only fills in what the local config lacks (it restores the reCAPTCHA site key from App Check), and on a
 local page the bridge starts App Check with the debug token even without one. Never deploy or ship a build made with the local
 config or the baked file: it carries the debug token (`HypaBuild` warns when it does).
+
+The game race: when the count reaches zero each player plays their own copy of the story's game, and the other player's figure stands up
+from its log and walks about far off to the side (where that player walks, facing where they face), then sits back when the race ends.
 
 ## 1. Two players on one Mac, no cloud (the emulators)
 

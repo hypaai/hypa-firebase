@@ -83,6 +83,24 @@ namespace HypaStories.Tests
             Assert.AreEqual(1, _asked, "and it asks");
         }
 
+        [Test] public void AFriendsAnswerBeingSpoken_CanBeSkippedHere_ButWhileTheyAreAskingThereIsNothingToSkip()
+        {
+            _player.ShowOthersQuestion("Ada", answering: false);
+            Assert.IsFalse(_player.OthersAnswering);
+            Assert.IsNotNull(Array.Find(_ui.GetComponentsInChildren<KitButton>(true), b => b.Label != null && b.Label.text == "Ask"));
+
+            _player.ShowOthersQuestion("Ada", answering: true);
+            Assert.IsTrue(_player.OthersAnswering);
+            var skip = Array.Find(_ui.GetComponentsInChildren<KitButton>(true), b => b.Label != null && b.Label.text == "Skip");
+            Assert.IsNotNull(skip, "the corner button reads Skip while their answer is spoken");
+            Pinch(skip);
+            Assert.AreEqual(1, _asked, "a tap reaches the app (which skips the sentence being said)");
+
+            _player.EndOthersQuestion();
+            Assert.IsFalse(_player.OthersAnswering);
+            Assert.IsNotNull(Array.Find(_ui.GetComponentsInChildren<KitButton>(true), b => b.Label != null && b.Label.text == "Ask"), "and back to Ask");
+        }
+
         [Test] public void TheTooltip_ShowsAndClears()
         {
             _player.ShowTip("Only the host can control the story");

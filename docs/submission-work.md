@@ -328,6 +328,20 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
   asking (`CircleSession.AskLocked`), so Hypa is never asked twice for the same moment.
 - Rules: `audio` and `audioIndex` are write-once and read only by players in the room.
   **Not deployed**; deploying them is the owner's call.
-- Tests (6000.6.8f1, run locally): Unity EditMode 912 of 913 pass; the one failure (`HutItemsTests`, a clay-pot picture size) fails the same
+- Tests (6000.6.8f1, run locally): Unity EditMode 924 of 925 pass; the one failure (`HutItemsTests`, a clay-pot picture size) fails the same
   way on clean `main`. 22 new `SharedVoiceTests`, 3 new tests on Ask and the room's `AskLocked`. Bridge tests 69/69 (6 new); database rules
   36/36 in the emulator (4 new). Not built or played on a device or in a WebGL build.
+
+## Story Circle: the friend plays far off, and a friend's answer can be skipped
+
+- During a race the other player's figure no longer stays seated at the fire: it stands up and walks where that player walks, facing where
+  they face, on the far side of the camp (`CirclePeer.SetPlaying`, `GameFloor`; nearer in your own room), so you see them playing their
+  own copy of the game from afar. When the race is over it sits back on its log. It walks to its place rather than jumping.
+- On a participant's device another player's answer now has a Skip on the corner button (it skips the sentence being said here; before,
+  the button read Ask and did nothing). While they are still asking the button stays dimmed.
+- Tests: `CirclePeerTests` (8), `GuestAsksTests` (3: the participant's question reaches Hypa, is answered and spoken, and the story carries on;
+  the host asks and then the participant asks), 1 on the Skip. Playing a clip to its end can't be checked in a batch-mode edit test, so the
+  shared-voice participant test stops once the answer's sentences are made.
+- **Not found yet:** a participant's question that gets no answer on a real device. The code path works end to end against the fake room
+  (above), so the cause is probably in the live setting (the undeployed `audio` rules, App Check, or the proxy for that account); needs a
+  log from the participant's device.

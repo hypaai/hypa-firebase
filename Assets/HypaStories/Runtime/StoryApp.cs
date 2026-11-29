@@ -890,6 +890,7 @@ namespace HypaStories
         void AskTap()
         {
             if (_screen != Screen.Play || _tryOpen) return;
+            if (_player.OthersAnswering) { _voice.SkipCurrent(); return; } // a friend's answer is being spoken here: skip the sentence
             if (OtherAsking) { ShowAskBusyTip(); return; }
             if (_ask.State == AskState.Idle) StartAsk();
             else if (_ask.State == AskState.Listening) _ask.StopListening();
@@ -1437,7 +1438,8 @@ namespace HypaStories
         void UpdateCircle(float dt)
         {
             if (!InCircle) return;
-            _peer?.Tick(_circle.ServerTimeMs, _cam);
+            // while a race is on the friend stands up and plays far off, instead of sitting at the fire
+            if (_peer != null) { _peer.SetPlaying(_race != null && _race.State == RaceState.Playing, _room); _peer.Tick(_circle.ServerTimeMs, _cam, dt); }
             if (_screen != Screen.Play || _world == null) return;
             _poseClock += dt;
             if (_poseClock < PoseFrame.IntervalMs / 1000f) return;
@@ -1528,7 +1530,7 @@ namespace HypaStories
                 _player.SetProgress(s.T, _story.Duration);
                 _player.SetPauseLabel(_story.Ended ? "Replay" : _story.Paused ? "Resume" : "Pause");
                 _player.SetTransport(!CircleGuest); // the host leads a circle: a guest cannot pause, resume or skip
-                _player.SetAskEnabled(_tryOpen || !OtherAsking); // one question at a time: Ask is off while a friend's is on
+                _player.SetAskEnabled(_tryOpen || !OtherAsking || _player.OthersAnswering); // one question at a time: Ask is off while a friend's is on
                 if (_story.Ended && !_endNoted)
                 {
                     _endNoted = true;

@@ -255,10 +255,12 @@ namespace HypaStories
         {
             var who = string.IsNullOrWhiteSpace(name) ? "Your friend" : name;
             _othersQuestion = true;
+            _othersAnswering = answering;
             SetState(answering ? AskState.Answering : AskState.Thinking, answering ? who + " asked a question" : who + " is asking…");
             _question.text = answering ? "Answering " + who : "Listening to " + who;
             if (!answering) _answer.text = "";
-            if (!_translateOpen) SetCorner("Ask", "mic"); // nothing of theirs to skip from here
+            // their answer being spoken here can be skipped (this device's sentence only); while they are still asking there is nothing to skip
+            if (!_translateOpen) SetCorner(answering ? "Skip" : "Ask", answering ? "skip-forward" : "mic");
         }
 
         /// <summary>The other player's question is over: back to the story.</summary>
@@ -266,12 +268,17 @@ namespace HypaStories
         {
             if (!_othersQuestion) return;
             _othersQuestion = false;
+            _othersAnswering = false;
             SetState(AskState.Idle, "");
             _question.text = "";
             _answer.text = "";
         }
 
         public bool ShowingOthersQuestion => _othersQuestion;
+
+        /// <summary>Another player's answer is being spoken here: the corner button reads Skip and skips the sentence being said.</summary>
+        public bool OthersAnswering => _othersQuestion && _othersAnswering;
+        bool _othersAnswering;
 
         /// <summary>"Pause" / "Resume" / "Replay": the big round button shows pause, play or replay.</summary>
         public void SetPauseLabel(string s)
