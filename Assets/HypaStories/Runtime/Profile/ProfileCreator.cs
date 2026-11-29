@@ -8,7 +8,7 @@ namespace HypaStories
 {
     public sealed class ProfileCreator : MonoBehaviour
     {
-        public const string EditRoute = "stories.profile";
+        public const string EditRoute = AppRouter.StoryProfile;
         const int PortraitLayer = 29;
         const float RoomDistance = 0.55f, RoomScale = 0.4f;
         const int PhotoSize = 512;

@@ -1,4 +1,5 @@
 using System;
+using HypaCore;
 using HypaCore.Hybrid;
 using TMPro;
 using UnityEngine;
@@ -29,29 +30,32 @@ namespace HypaStories
             Root.SetParent(uiRoot, false);
             Kit.Glass(Root, "Card", Vector3.zero, new Vector2(0.46f, 0.42f));
             Kit.Text(Root, "Story Circle", 0.026f, new Vector3(0f, 0.175f, 0f), new Vector2(0.36f, 0.04f), KitTheme.Paper, TextAlignmentOptions.Center, KitFont.SerifItalic);
-            Kit.Button(Root, new Vector3(0.195f, 0.175f, 0f), new Vector2(0.04f, 0.04f), null, "x", KitStyle.Quiet, () => _close());
+            var phone = PhoneUi.Active;
+            Kit.Button(Root, new Vector3(0.195f, 0.175f, 0f), Vector2.one * (phone ? 0.06f : 0.04f), null, "x", KitStyle.Quiet, () => _close());
             _status = Kit.Text(Root, "", 0.015f, new Vector3(0f, -0.188f, 0f), new Vector2(0.42f, 0.03f), KitTheme.Dim);
 
             _menu = new GameObject("Menu").transform;
             _menu.SetParent(Root, false);
             Kit.Text(_menu, "Two people at one fire hear the same story at the same moment, and either of you can raise a hand to ask.",
                 0.016f, new Vector3(0f, 0.095f, 0f), new Vector2(0.38f, 0.07f), KitTheme.Dim);
-            Kit.Button(_menu, new Vector3(0f, 0.005f, 0f), new Vector2(0.3f, 0.06f), "Start a circle", "flame", KitStyle.Primary, () => _create());
-            Kit.Button(_menu, new Vector3(0f, -0.075f, 0f), new Vector2(0.3f, 0.06f), "Join with a code", "users", KitStyle.Ghost, () => ShowPad());
+            Kit.Button(_menu, new Vector3(0f, phone ? -0.01f : 0.005f, 0f), new Vector2(0.3f, phone ? 0.078f : 0.06f), "Start a circle", "flame", KitStyle.Primary, () => _create());
+            Kit.Button(_menu, new Vector3(0f, phone ? -0.12f : -0.075f, 0f), new Vector2(0.3f, phone ? 0.078f : 0.06f), "Join with a code", "users", KitStyle.Ghost, () => ShowPad());
 
             _pad = new GameObject("Code Pad").transform;
             _pad.SetParent(Root, false);
             _code = Kit.Text(_pad, "", 0.034f, new Vector3(0f, 0.125f, 0f), new Vector2(0.4f, 0.05f), KitTheme.Paper, TextAlignmentOptions.Center, KitFont.UiBold);
-            const float gx = 0.072f, gy = 0.05f;
+            float gx = phone ? 0.08f : 0.072f, gy = phone ? 0.056f : 0.05f;
+            var key = phone ? new Vector2(0.074f, 0.05f) : new Vector2(0.064f, 0.044f);
             for (var i = 0; i < RoomCode.Alphabet.Length; i++)
             {
                 var letter = RoomCode.Alphabet[i];
                 var row = i / 5; var col = i % 5;
-                Kit.Button(_pad, new Vector3((col - 2) * gx, 0.072f - row * gy, 0f), new Vector2(0.064f, 0.044f), letter.ToString(), null, KitStyle.Ghost, () => Type(letter), em: 0.02f);
+                Kit.Button(_pad, new Vector3((col - 2) * gx, 0.072f - row * gy, 0f), key, letter.ToString(), null, KitStyle.Ghost, () => Type(letter), em: phone ? 0.024f : 0.02f);
             }
-            Kit.Button(_pad, new Vector3(-0.135f, -0.14f, 0f), new Vector2(0.11f, 0.044f), "Back", "arrow-left", KitStyle.Quiet, ShowMenu, em: 0.016f);
-            Kit.Button(_pad, new Vector3(0f, -0.14f, 0f), new Vector2(0.11f, 0.044f), "Delete", null, KitStyle.Ghost, Delete, em: 0.016f);
-            Kit.Button(_pad, new Vector3(0.135f, -0.14f, 0f), new Vector2(0.11f, 0.044f), "Join", "check", KitStyle.Primary, Submit, em: 0.016f);
+            float padY = phone ? -0.155f : -0.14f, padH = phone ? 0.055f : 0.044f;
+            Kit.Button(_pad, new Vector3(-0.135f, padY, 0f), new Vector2(0.11f, padH), "Back", "arrow-left", KitStyle.Quiet, ShowMenu, em: 0.016f);
+            Kit.Button(_pad, new Vector3(0f, padY, 0f), new Vector2(0.11f, padH), "Delete", null, KitStyle.Ghost, Delete, em: 0.016f);
+            Kit.Button(_pad, new Vector3(0.135f, padY, 0f), new Vector2(0.11f, padH), "Join", "check", KitStyle.Primary, Submit, em: 0.016f);
 
             Follow = Root.gameObject.AddComponent<FollowView>();
             // above the campfire's row (SplashView: 0.95 m away, 0.34 m below eye level, its "Pinch the fire, or" line just over it):

@@ -1,4 +1,5 @@
 using System;
+using HypaCore;
 using UnityEngine;
 
 namespace HypaStories
@@ -11,7 +12,7 @@ namespace HypaStories
     /// </summary>
     public static class PlaceButtons
     {
-        public const float Height = 0.064f;
+        public static float Height => PhoneUi.Active ? 0.088f : 0.064f;
         const float Gap = 0.016f, Em = 0.022f, BackW = 0.15f;
 
         /// <summary>Left to right, before the one you are in moves to the middle.</summary>

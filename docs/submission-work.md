@@ -188,7 +188,7 @@ How to run it on devices and check each Done-when item: `docs/story-circle.md`.
 - Small hooks: `StoryPlayer` (`LineGate`, `Following`, `FollowTo`, `StartFollowing`, `UserPaused`), `AskFlow` (`Sentence`, `Ended`), `Storyteller.AttendTarget`.
 - `RestRoomSync` (Quest, Android, iOS): seven event streams, a 3 s heartbeat for presence, the server clock measured from it, handover, answer numbering with retry. `RestRealtimeDatabase` writes now return what was stored.
 - `WebRoomSync` and `room*` in `firebase-bridge.js` (web): the JS SDK's Realtime Database with `onDisconnect` and `.info/serverTimeOffset`, the emulator on localhost. A web guest treats a phone or Quest host's stale `lastSeen` as gone (re-checked every 3 s, since the database does not change when the 10 s run out) and keeps the room snapshots that arrive during join, so a late guest starts on the current line. A guest finishes the story on its last line.
-- Lobby and code pad (`CircleView`), "Story Circle" on Home and at the campfire, share links `…/circle/ABCDE` (Hosting rewrite, `<base>` in the web page), the other player's figure (`CirclePeer`, `PoseTrack`), head and hands sent 10 times a second.
+- Lobby and code pad (`CircleView`), "Story Circle" on the Home card, share links `…/circle/ABCDE` (Hosting rewrite, `<base>` in the web page), the other player's figure (`CirclePeer`, `PoseTrack`), head and hands sent 10 times a second.
 - Tests: `CircleSessionTests`, `RestRoomSyncTests`, share links in `HybridRoomsTests`.
 - Not yet run on a device or against the real database: that needs the Realtime Database created and the rules deployed (`docs/story-circle.md`).
 
@@ -314,3 +314,9 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
   (cloud and Chrome on-device answers, Gemini Live in the hut) goes through this loop.
 - Found on the live web app in desktop Chrome; the bridge's own calls were traced there. Tests: related Unity EditMode tests
   164/164 pass locally (6000.6.8f1); not yet checked in a WebGL build.
+
+## Phone and tablet controls
+
+- The panels were drawn for a headset. On a phone the same button was only a few millimetres of glass, so Home, the story cards, the language chips, the player controls and the circle pad were hard to tap. Quest and a desktop browser keep their button sizes.
+- Your character and Story Circle are only on the Home card. The campfire row is Gather round and the places.
+- On Android (the flat build), iOS, and the web app in a phone or tablet browser, `PhoneUi` sets the camera to 75° (the shell camera is 90°) and scales each head-locked panel up. Doing both a much narrower camera and the scale pushed the lower controls off the screen, so the camera stays at 75° and the panels that sit below eye level move up. The buttons named above are also larger, with the gaps widened so they do not sit on each other. The Home card stays within the view. The web check is the page viewport plus a finger as the pointer, so an iPad that claims to be a desktop still gets the larger controls, and a mouse in a narrow desktop window does not. Pinch-to-zoom was left out: a drag already looks around, and a second gesture is easy to get stuck in.

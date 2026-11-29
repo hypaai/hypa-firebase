@@ -68,9 +68,12 @@ namespace HypaStories
             eyebrow.characterSpacing = 12f;
             Kit.Text(text, st.Title.Replace('\n', ' '), 0.04f, new Vector3(x0 + w / 2f, -0.09f, 0f), new Vector2(w, 0.09f), KitTheme.Paper,
                 TextAlignmentOptions.BottomLeft, KitFont.Serif).lineSpacing = -18f;
-            Kit.Text(text, st.Desc, 0.0165f, new Vector3(x0 + w / 2f, -0.18f, 0f), new Vector2(w, 0.08f), new Color(0.92f, 0.89f, 0.84f, 0.92f),
+            var phone = PhoneUi.Active;
+            Kit.Text(text, st.Desc, 0.0165f, new Vector3(x0 + w / 2f, phone ? -0.135f : -0.18f, 0f), new Vector2(w, phone ? 0.07f : 0.08f), new Color(0.92f, 0.89f, 0.84f, 0.92f),
                 TextAlignmentOptions.TopLeft);
-            Kit.Button(text, new Vector3(0f, -0.268f, -0.002f), new Vector2(0.21f, 0.056f), action, icon, KitStyle.Primary, onButton);
+            // On a phone the Begin button has to be a finger target, and it sits below the description.
+            var button = phone ? new Vector2(0.28f, 0.092f) : new Vector2(0.21f, 0.056f);
+            Kit.Button(text, new Vector3(0f, phone ? -0.25f : -0.268f, -0.002f), button, action, icon, KitStyle.Primary, onButton);
             Text = text.gameObject.AddComponent<KitGroup>();
             Text.Refresh();
         }
