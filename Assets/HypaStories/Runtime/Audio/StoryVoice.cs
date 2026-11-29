@@ -228,8 +228,8 @@ namespace HypaStories
         {
             var token = ++_playToken;
             _skip = false;
-            if (line.Clip != null) { _speech.clip = line.Clip; _speech.volume = 1f; _speech.Play(); }
-            else _fake = true;
+            if (line.Clip != null) { _speech.clip = line.Clip; _speech.volume = 1f; LogVoice(line.Clip.length); _speech.Play(); }
+            else { _fake = true; Debug.Log("Hypa Stories: voice line has no clip, so it plays silently."); }
             onStart?.Invoke(Time.realtimeSinceStartupAsDouble * 1000.0);
             var end = Time.realtimeSinceStartup + (line.Clip != null ? line.Clip.length + 0.5f : line.Seconds);
             try
@@ -247,6 +247,26 @@ namespace HypaStories
                     if (_speech.isPlaying) _speech.Stop();
                 }
             }
+        }
+
+        void LogVoice(float seconds)
+        {
+            var cam = Camera.main;
+            var dist = cam != null && _speech != null ? Vector3.Distance(cam.transform.position, _speech.transform.position) : -1f;
+            var active = _speech != null && _speech.gameObject.activeInHierarchy;
+            var mic = MicOpen();
+            Debug.Log($"Hypa Stories: voice {seconds:0.0}s, {dist:0.0} m away, blend {(_speech != null ? _speech.spatialBlend : 0f):0.00}, source {(active ? "on" : "off")}, mic {(mic ? "open" : "closed")}.");
+            if (!active) Debug.LogWarning("Hypa Stories: the storyteller's voice is on a hidden object, so this line cannot be heard.");
+            else if (_speech != null && dist > _speech.maxDistance) Debug.LogWarning($"Hypa Stories: you are {dist:0.0} m from the storyteller, past {_speech.maxDistance:0.0} m, so the voice is silent. The camp's own noise can still be heard.");
+            if (mic) Debug.LogWarning("Hypa Stories: a microphone is still open, so the phone may cancel the voice.");
+        }
+
+        static bool MicOpen()
+        {
+            var devices = Microphone.devices;
+            if (devices == null) return false;
+            foreach (var d in devices) if (Microphone.IsRecording(d)) return true;
+            return false;
         }
 
         public void SkipCurrent() => _skip = true;

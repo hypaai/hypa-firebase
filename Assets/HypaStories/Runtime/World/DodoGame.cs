@@ -308,14 +308,11 @@ namespace HypaStories
             Call("groan", DodoHead, 0.55f, 0.7f, 10f);
         }
 
-        /// <summary>On a phone the roar is heard all around, and a little higher, so the speaker can make it. A headset keeps it at Dodo.</summary>
+        /// <summary>On a phone the roar is heard all around, a little higher, so the speaker can make it. A headset and a desktop keep it deep, at Dodo.</summary>
         void Call(string name, Vector3 at, float level, float pitch, float near)
         {
-#if HYPA_FLAT
-            _audio.EffectAt(name, at, level, Mathf.Max(pitch, 1.2f), near, true);
-#else
-            _audio.EffectAt(name, at, level, pitch, near);
-#endif
+            var phone = PhoneUi.Active;
+            _audio.EffectAt(name, at, level, phone ? pitch * 1.3f : pitch, near, phone);
         }
         void Stomp() => _audio.EffectAt("stomp", DodoFeet, 1f, 0.9f, 8f);
 
@@ -329,6 +326,9 @@ namespace HypaStories
 
         void OnPhase(DodoPhase p)
         {
+            // The microphone is only for the "I am!" wait. It stays shut for the roar before that, so the roar and the
+            // storyteller's challenge are not taken as the answer, and it is shut again as soon as the wait ends.
+            _shout.Listen(p == DodoPhase.Answer);
             switch (p)
             {
                 case DodoPhase.Roar:
@@ -789,9 +789,10 @@ namespace HypaStories
                 case DodoPhase.Roar: title = "“Who is able to fight with me?”"; sub = "Answer it!"; break;
                 case DodoPhase.Answer:
                     title = "Say: “I am!”";
+                    var left = Mathf.CeilToInt(_rules.AnswerLeft);
                     sub = flat
-                        ? $"Shout it, or tap the button.  {_rules.AnswerLeft:0} s"
-                        : $"Shout it out loud (or pinch the button).  {_rules.AnswerLeft:0} s";
+                        ? $"Shout it, or tap the button.  {left} s"
+                        : $"Shout it out loud (or pinch the button).  {left} s";
                     break;
                 case DodoPhase.Approach: title = "Flick a hot stone at Dodo"; sub = flat ? "Tap toward the fire, then flick toward Dodo." : "Pinch toward the fire, then flick."; break;
                 case DodoPhase.Window: title = flat ? "Flick it at Dodo!" : "Flick it into its mouth!"; sub = $"{_rules.WindowLeft:0.0} s"; break;

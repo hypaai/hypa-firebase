@@ -16,6 +16,7 @@ namespace HypaStories
         AudioClip _clip;
         int _read;
         float _floor = 0.01f, _loudFor, _rest;
+        bool _want;
         readonly float[] _buf = new float[Rate / 2];
 
         /// <summary>Loudness now, 0..1 (for a meter).</summary>
@@ -30,17 +31,56 @@ namespace HypaStories
 #if UNITY_ANDROID && !UNITY_EDITOR
             if (!Permission.HasUserAuthorizedPermission(Permission.Microphone)) { Permission.RequestUserPermission(Permission.Microphone); return; }
 #endif
-            if (Microphone.devices.Length == 0) return;
+            if (Microphone.devices == null || Microphone.devices.Length == 0) return;
             _device = MicListener.Device(Microphone.devices);
             _clip = Microphone.Start(_device, true, Seconds, Rate);
             _read = 0; _loudFor = 0f;
+            Debug.Log("Hypa Stories: shout microphone open (" + _device + ").");
         }
 
         public void End()
         {
+            _want = false;
+            Close("done");
+        }
+
+        void Close(string why)
+        {
             if (_clip == null) return;
             Microphone.End(_device);
             _clip = null; Level = 0f;
+            RestoreSpeaker();
+            Debug.Log("Hypa Stories: shout microphone closed (" + why + ").");
+        }
+
+        /// <summary>
+        /// Unity's microphone on Android switches the phone into a call, and ending the clip does not always switch it back.
+        /// While it stays in a call, the phone cancels speech from the speaker, so the storyteller goes quiet and the camp's
+        /// own noise is all that is left.
+        /// </summary>
+        static void RestoreSpeaker()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            try
+            {
+                using (var unity = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = unity.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var audio = activity.Call<AndroidJavaObject>("getSystemService", "audio"))
+                    audio.Call("setMode", 0); // AudioManager.MODE_NORMAL
+                Debug.Log("Hypa Stories: phone audio back to normal.");
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("Hypa Stories: could not restore phone audio (" + e.GetType().Name + ").");
+            }
+#endif
+        }
+
+        /// <summary>Hear a shout only while Dodo is waiting for "I am!". Any other time the microphone stays shut.</summary>
+        public void Listen(bool on)
+        {
+            _want = on;
+            if (!on) End();
         }
 
         void OnDisable() => End();
@@ -55,9 +95,11 @@ namespace HypaStories
         {
             Shouted = false;
             if (Application.isEditor && Input.GetKeyDown(KeyCode.Space)) { Shouted = true; return; }
-            // The microphone stays shut while Dodo is roaring. On a phone an open mic runs echo cancellation, and that
-            // cancellation eats the roar (a long low sound from the speaker) while short sounds still get through.
-            if (_rest > 0f) { _rest -= Time.deltaTime; _loudFor = 0f; if (_clip != null) End(); return; }
+            // Shut during the roar, and shut whenever Dodo is not waiting for an answer. An open mic on a phone runs
+            // echo cancellation, which eats a long sound from the speaker (the roar, and the storyteller) and can leave
+            // that cancellation on after the game.
+            if (_rest > 0f) { _rest -= Time.deltaTime; _loudFor = 0f; Close("roar"); return; }
+            if (!_want) { Close("idle"); return; }
             if (_clip == null) { Begin(); return; }
             var pos = Microphone.GetPosition(_device);
             if (pos < 0) return;

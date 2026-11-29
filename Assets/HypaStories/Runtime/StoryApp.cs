@@ -640,6 +640,7 @@ namespace HypaStories
         void ReturnFromStoryGame()
         {
             StopGameSpeech();
+            Recenter(CampWorld.StorySeat); // a walk during the game must not leave you out of earshot of the storyteller
             _player.Root.gameObject.SetActive(true);
             _player.Follow.Snap();
             if (!_resumeAfterGame || !_story.Live || _story.Ended) { _resumeAfterGame = false; _resumeLine = -1; return; }
@@ -653,6 +654,7 @@ namespace HypaStories
             StopGameSpeech();
             _resumeAfterGame = false;
             _resumeLine = -1;
+            Recenter(CampWorld.StorySeat); // a walk during the game must not leave you out of earshot of the storyteller
             _player.Root.gameObject.SetActive(true);
             _player.Follow.Snap();
             _story.Live = true;
