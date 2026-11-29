@@ -292,3 +292,12 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
   installs and launches on an iPhone (`--skip-unity` to reinstall the last build).
 - Tests: `BakedFirebaseConfigTests`, 6 more bridge tests (54).
 
+## Web: the storyteller answers questions again
+
+- On the web, a question at the fire was transcribed and Gemini answered it (the bridge's `stream` finished), but the storyteller
+  stayed on "Thinking…" for good: `WebBridge.StreamAsync` waited on `Task.WhenAny` of two `RunContinuationsAsynchronously` task
+  sources, whose continuation goes to the thread pool, which never runs in a WebGL build. The 12 s answer deadline went the same
+  way, so nothing fell back. It now awaits the arrival task directly, which resumes through Unity's context. Every web stream
+  (cloud and Chrome on-device answers, Gemini Live in the hut) goes through this loop.
+- Found on the live web app in desktop Chrome; the bridge's own calls were traced there. Tests: related Unity EditMode tests
+  164/164 pass locally (6000.6.8f1); not yet checked in a WebGL build.
