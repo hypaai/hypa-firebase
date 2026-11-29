@@ -154,7 +154,7 @@ namespace HypaCore.Tests
             CollectionAssert.AreEquivalent(new[] { "audioUrl", "audioBase64", "mime", "sampleRate", "route", "usage" }, tts.Properties().Select(p => p.Name));
             var translate = JObject.FromObject(new TranslateRequest { text = "omi", targetLang = "English", sourceLang = "Yoruba" });
             Assert.AreEqual("English", (string)translate["targetLang"]);
-            Assert.AreEqual("600", RemoteConfigKeys.Default(RemoteConfigKeys.ProxyDailySecondsPerUser));
+            Assert.AreEqual("1800", RemoteConfigKeys.Default(RemoteConfigKeys.ProxyDailySecondsPerUser));
         }
     }
 }

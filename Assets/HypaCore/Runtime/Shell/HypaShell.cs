@@ -31,6 +31,8 @@ namespace HypaCore
         public const string LensSavedWords = "lens.saved";
         /// <summary>Open Stories at the Story Circle lobby (G09). A share link in the page's URL is joined from there.</summary>
         public const string StoryCircle = "stories.circle";
+        /// <summary>Open Stories on the character screen. The same words as <c>ProfileCreator.EditRoute</c>.</summary>
+        public const string StoryProfile = "stories.profile";
         static string _pending;
         public static void Request(string view) => _pending = view;
         public static bool Consume(string view)
@@ -56,6 +58,7 @@ namespace HypaCore
         [SerializeField] bool openLastModeOnStart = false;
 
         Transform _cam, _anchor, _menu, _help;
+        bool _phoneFov;
         TextMesh _status;
         /// <summary>The scene a mode lives in, or null while only the shell is loaded.</summary>
         string _currentMode;
@@ -175,6 +178,11 @@ namespace HypaCore
         void FollowHead()
         {
             if (_anchor == null || _cam == null) return;
+            if (PhoneUi.Active && !_phoneFov)
+            {
+                var cam = _cam.GetComponent<Camera>();
+                if (cam != null) { cam.fieldOfView = PhoneUi.Fov; _phoneFov = true; }
+            }
             // The XR session starts a few frames in and lifts the camera to eye height: snap in front then.
             var xrActive = UnityEngine.XR.XRSettings.isDeviceActive;
             if (xrActive && !_xrWasActive) { _follow.Reset(); if (Application.isFocused) ReopenAudioWhenWorn(); }
@@ -197,7 +205,7 @@ namespace HypaCore
         void PlaceInFront()
         {
             if (_anchor == null) return;
-            _anchor.localScale = Vector3.one * Scale;
+            _anchor.localScale = Vector3.one * (PhoneUi.Active ? PhoneUi.Shell : Scale);
             _follow.Reset();
             FollowHead();
         }
@@ -210,41 +218,46 @@ namespace HypaCore
             // No floating Home button: every mode has its own way back (Stories' Back, Lens's X), and Home is the first screen.
 
             // Home: the first thing the user sees. Title row, the modes, how it works, and an X.
+            // On a phone the buttons are a finger's width apart. Quest keeps the headset sizes.
             _menu = new GameObject("Home Card").transform;
             _menu.SetParent(_anchor, false);
             _menu.localPosition = Vector3.zero; // dead centre of the view (a mode's HUD steps aside while Home is up)
-            const float w = 0.32f, h = 0.46f;
+            var phone = PhoneUi.Active;
+            float w = phone ? 0.44f : 0.32f, h = phone ? 0.70f : 0.56f;
+            float titleY = phone ? 0.29f : 0.22f;
+            float btnW = phone ? 0.36f : 0.26f, btnH = phone ? 0.075f : 0.06f;
+            float storiesY = phone ? 0.19f : 0.13f;
+            float characterY = phone ? 0.10f : 0.06f;
+            float howY = -0.08f;
+            float circleY = phone ? 0.01f : -0.15f;
+#if HYPA_FLAT
+            if (!phone) circleY = -0.01f;
+#endif
             Ui.Quad("bg", _menu, new Vector3(0, 0, 0.003f), new Vector2(w, h), Ui.Panel, true, rounded: true).AddComponent<PinchTarget>();
             var logo = Resources.Load<Texture2D>(LogoResource);
-            const float titleY = 0.18f;
             if (logo != null)
             {
-                var icon = Ui.Quad("logo", _menu, new Vector3(-0.115f, titleY, -0.001f), Vector2.one * 0.036f, Color.white, false, rounded: false);
+                var icon = Ui.Quad("logo", _menu, new Vector3(phone ? -0.15f : -0.115f, titleY, -0.001f), Vector2.one * (phone ? 0.05f : 0.036f), Color.white, false, rounded: false);
                 icon.GetComponent<Renderer>().material.mainTexture = logo;
             }
-            Ui.Text(_menu, Application.productName, 0.020f, new Vector3(-0.085f, titleY, 0), Color.white, TextAnchor.MiddleLeft);
+            Ui.Text(_menu, Application.productName, phone ? 0.028f : 0.020f, new Vector3(phone ? -0.11f : -0.085f, titleY, 0), Color.white, TextAnchor.MiddleLeft);
             // The X closes the Hypa app.
-            Ui.IconButton("x", _menu, new Vector3(0.11f, titleY, -0.001f), 0.024f, QuitApp);
-            // Stories is the first experience; Lens is still in beta
-            Ui.Button("Stories", _menu, new Vector3(0, 0.075f, 0), new Vector2(0.26f, 0.06f), Ui.Accent, () => OpenOrResume(HypaScenes.Story));
+            Ui.IconButton("x", _menu, new Vector3(phone ? 0.16f : 0.11f, titleY, -0.001f), phone ? 0.05f : 0.024f, QuitApp);
+            // Stories is the first experience. Your character and Story Circle live only on this card.
+            Ui.Button("Stories", _menu, new Vector3(0, storiesY, 0), new Vector2(btnW, btnH), Ui.Accent, () => OpenOrResume(HypaScenes.Story));
+            Ui.Button("Your character", _menu, new Vector3(0, characterY, 0), new Vector2(btnW, btnH), Ui.Muted, () => { AppRouter.Request(AppRouter.StoryProfile); Open(HypaScenes.Story); });
 #if !HYPA_FLAT
-            Ui.Button("Lens (beta)", _menu, new Vector3(0, 0.005f, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => OpenOrResume(HypaScenes.Lens));
+            Ui.Button("Lens (beta)", _menu, new Vector3(0, -0.01f, 0), new Vector2(btnW, btnH), Ui.Muted, () => OpenOrResume(HypaScenes.Lens));
 #endif
-            Ui.Button("How it works", _menu, new Vector3(0, -0.065f, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => ShowHelp(true));
-            // Story Circle (G09): two players at one fire. On flat builds it takes Lens's place; on Quest it sits below.
-#if HYPA_FLAT
-            const float circleY = 0.005f;
-#else
-            const float circleY = -0.135f;
-#endif
-            Ui.Button("Story Circle", _menu, new Vector3(0, circleY, 0), new Vector2(0.26f, 0.06f), Ui.Muted, () => { AppRouter.Request(AppRouter.StoryCircle); Open(HypaScenes.Story); });
+            Ui.Button("How it works", _menu, new Vector3(0, howY, 0), new Vector2(btnW, btnH), Ui.Muted, () => ShowHelp(true));
+            Ui.Button("Story Circle", _menu, new Vector3(0, circleY, 0), new Vector2(btnW, btnH), Ui.Muted, () => { AppRouter.Request(AppRouter.StoryCircle); Open(HypaScenes.Story); });
 #if UNITY_WEBGL
             BuildOnDeviceRow();
             BuildSyncRow();
 #elif UNITY_ANDROID && HYPA_FLAT
             BuildPhoneOnDeviceRow();
 #endif
-            _status = Ui.Text(_menu, "", 0.015f, new Vector3(0, -0.205f, 0), Color.white);
+            _status = Ui.Text(_menu, "", phone ? 0.02f : 0.015f, new Vector3(0, phone ? -0.31f : -0.24f, 0), Color.white);
             _menu.gameObject.SetActive(false);
 
             BuildHelp();
@@ -264,7 +277,7 @@ namespace HypaCore
             Ui.Quad("bg", _help, new Vector3(0, 0, 0.003f), new Vector2(w, h), Ui.Panel, true, rounded: true).AddComponent<PinchTarget>();
             var top = h / 2f - pad - 0.012f;
             Ui.Text(_help, "How it works", 0.024f, new Vector3(left, top, 0), Color.white, TextAnchor.MiddleLeft);
-            Ui.IconButton("x", _help, new Vector3(w / 2f - pad - 0.02f, top, -0.001f), 0.022f, () => ShowHelp(false)); // inside the inner edge
+            Ui.IconButton("x", _help, new Vector3(w / 2f - pad - 0.02f, top, -0.001f), PhoneUi.Active ? 0.04f : 0.022f, () => ShowHelp(false)); // inside the inner edge
 
             var y = top - 0.045f;
             void Section(string icon, string title, string text)
@@ -304,7 +317,8 @@ namespace HypaCore
         /// <summary>On-device model status on Home (web): ready, downloadable (select to download), downloading, or not here.</summary>
         void BuildOnDeviceRow()
         {
-            _onDevice = Ui.Button("On-device AI", _menu, new Vector3(0, -0.125f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, OnDevicePressed);
+            var phone = PhoneUi.Active;
+            _onDevice = Ui.Button("On-device AI", _menu, new Vector3(0, phone ? -0.17f : -0.145f, 0), new Vector2(phone ? 0.36f : 0.26f, phone ? 0.075f : 0.04f), Ui.Muted, OnDevicePressed);
             if (HybridServices.Current.OnDevice is ChromeNanoModel nano) nano.Changed += ShowOnDeviceStatus;
             ShowOnDeviceStatus();
         }
@@ -344,7 +358,8 @@ namespace HypaCore
         void BuildSyncRow()
         {
             if (!(HybridServices.Current.Auth is WebAuth auth)) return;
-            _syncRow = Ui.Button("Sign in to sync", _menu, new Vector3(0, -0.17f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, SyncPressed);
+            var phone = PhoneUi.Active;
+            _syncRow = Ui.Button("Sign in to sync", _menu, new Vector3(0, phone ? -0.255f : -0.195f, 0), new Vector2(phone ? 0.36f : 0.26f, phone ? 0.075f : 0.04f), Ui.Muted, SyncPressed);
             auth.UidChanged += OnSyncUid;
             ShowSyncStatus();
         }
@@ -389,7 +404,7 @@ namespace HypaCore
         /// </summary>
         void BuildPhoneOnDeviceRow()
         {
-            _phoneOnDevice = Ui.Button("On-device AI", _menu, new Vector3(0, -0.125f, 0), new Vector2(0.26f, 0.04f), Ui.Muted, OnPhoneOnDevicePressed);
+            _phoneOnDevice = Ui.Button("On-device AI", _menu, new Vector3(0, PhoneUi.Active ? -0.17f : -0.145f, 0), new Vector2(PhoneUi.Active ? 0.36f : 0.26f, PhoneUi.Active ? 0.075f : 0.04f), Ui.Muted, OnPhoneOnDevicePressed);
             _setup = new OnDeviceSetup(HybridServices.Current.OnDevice);
             _setup.Changed += () => _setupChanged = true;
             _setupChanged = true;

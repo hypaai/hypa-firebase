@@ -82,15 +82,13 @@ namespace HypaStories.Tests
             Assert.AreEqual(DodoPhase.Lost, r.Phase, "game over stays over");
         }
 
-        [Test] public void Silence_DodoRoarsAgain_ThenLosesPatience()
+        [Test] public void Silence_CostsALife()
         {
             var r = Heated();
             Run(r, DodoRules.RoarTime + DodoRules.AnswerTime + 0.2f);
-            Assert.AreEqual(DodoPhase.Roar, r.Phase, "first silence: it calls again");
-            Assert.AreEqual(DodoRules.Lives, r.LivesLeft);
-            Run(r, DodoRules.RoarTime + DodoRules.AnswerTime + 0.2f);
-            Assert.AreEqual(DodoPhase.Missed, r.Phase, "second silence: a life");
+            Assert.AreEqual(DodoPhase.Missed, r.Phase, "no answer in time: a life");
             Assert.AreEqual(DodoRules.Lives - 1, r.LivesLeft);
+            Assert.AreEqual(0f, r.AnswerLeft);
         }
 
         [Test] public void AnsweringDuringTheRoar_Counts()
@@ -128,6 +126,21 @@ namespace HypaStories.Tests
             Assert.IsTrue(DodoGame.Flicked(0.8f, 120f, false), "a flick goes to the mouth, guided");
             Assert.IsTrue(DodoGame.Flicked(0.1f, 20f, false), "or letting go while pointing at it");
             Assert.IsFalse(DodoGame.Flicked(0.1f, 90f, false), "a slow fumble pointing away goes back to the fire");
+        }
+
+        [Test] public void Phone_AShortTapPicksUp_ALookDoesNot()
+        {
+            Assert.IsTrue(DodoGame.PhoneTap(8f), "a tap near the stones");
+            Assert.IsFalse(DodoGame.PhoneTap(80f), "dragging to look around");
+        }
+
+        [Test] public void Phone_AFlickTowardTheTargetThrows_AFlickAwayDoesNot()
+        {
+            var from = new UnityEngine.Vector2(100f, 400f);
+            var fire = new UnityEngine.Vector2(520f, 430f);
+            Assert.IsTrue(DodoGame.PhoneFlick(new UnityEngine.Vector2(180f, 12f), from, fire), "flick toward the fire");
+            Assert.IsFalse(DodoGame.PhoneFlick(new UnityEngine.Vector2(-180f, 0f), from, fire), "flick the other way");
+            Assert.IsFalse(DodoGame.PhoneFlick(new UnityEngine.Vector2(20f, 0f), from, fire), "a short nudge is not a throw");
         }
     }
 }

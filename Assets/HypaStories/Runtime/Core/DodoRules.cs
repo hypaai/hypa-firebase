@@ -29,8 +29,8 @@ namespace HypaStories
 
     /// <summary>
     /// The rules of the Dodo game, as the story tells it: heat seven stones; each time Dodo roars its challenge you answer
-    /// "I am!", it stoops at the fire, and you throw a hot stone into its mouth. Three misses (a stone that misses, or not
-    /// throwing in time, or not answering twice) and Dodo wins. A missed stone rolls back into the fire to be thrown again.
+    /// "I am!", it stoops at the fire, and you throw a hot stone into its mouth. Three misses (a stone that misses, not
+    /// throwing in time, or not answering in time) and Dodo wins. A missed stone rolls back into the fire to be thrown again.
     /// Pure: driven by <see cref="Tick"/> and the player's actions, unit tested.
     /// </summary>
     public sealed class DodoRules
@@ -47,8 +47,8 @@ namespace HypaStories
         /// <summary>Stones Dodo has swallowed.</summary>
         public int Hits { get; private set; }
         public int LivesLeft { get; private set; } = Lives;
-        /// <summary>Times Dodo has roared without an answer this round (the second silence counts as a miss).</summary>
-        public int Silences { get; private set; }
+        /// <summary>Seconds left to answer "I am!" (0 outside that wait).</summary>
+        public float AnswerLeft => Phase == DodoPhase.Answer ? Math.Max(0f, AnswerTime - T) : 0f;
 
         float _clock;
         readonly float[] _placedAt = new float[Stones];
@@ -91,9 +91,7 @@ namespace HypaStories
                 case DodoPhase.Heat: if (Placed == Stones && Heat(Stones - 1) >= 1f) Go(DodoPhase.Roar); break;
                 case DodoPhase.Roar: if (T >= RoarTime) Go(DodoPhase.Answer); break;
                 case DodoPhase.Answer:
-                    if (T < AnswerTime) break;
-                    Silences++;
-                    if (Silences >= 2) Miss(); else Go(DodoPhase.Roar); // it roars once more, then loses patience
+                    if (T >= AnswerTime) Miss(); // the time to say "I am!" ran out: a life
                     break;
                 case DodoPhase.Approach: if (T >= ApproachTime) Go(DodoPhase.Window); break;
                 case DodoPhase.Window: if (T >= WindowTime) Miss(); break;
@@ -114,7 +112,6 @@ namespace HypaStories
         public bool Answer()
         {
             if (Phase != DodoPhase.Answer && Phase != DodoPhase.Roar) return false;
-            Silences = 0;
             Go(DodoPhase.Approach);
             return true;
         }
@@ -133,7 +130,6 @@ namespace HypaStories
         {
             if (Phase != DodoPhase.Window && Phase != DodoPhase.Answer) return false;
             LivesLeft--;
-            Silences = 0;
             Go(LivesLeft <= 0 ? DodoPhase.Lost : DodoPhase.Missed);
             return true;
         }

@@ -66,6 +66,9 @@ namespace HypaStories
 
         float _yaw = 180f, _holdUntil, _spirit, _eshuLaugh = -1f, _dawn, _nextGulp;
         bool _spinning, _wasPinching;
+        readonly PlayPointer _play = new PlayPointer();
+        Vector2 _playAt;   // where the playing finger was last, on the screen
+        bool _hasPlayAt;
         float _prevSlide;
         int _stareAt = -1;
         float? _returnTo; // the hat turning itself back side-on (after a friend sees, at a round's start)
@@ -128,6 +131,7 @@ namespace HypaStories
             if (_rules != null) _rules.Changed -= OnPhase;
             _root.gameObject.SetActive(false);
             _hud.gameObject.SetActive(false);
+            DodoGame.HoldLook(false);
             _camp.Village?.Celebrate(false);
             _camp.Teller.gameObject.SetActive(true);
             _camp.SetStory(null);
@@ -460,10 +464,12 @@ namespace HypaStories
         void Hands(float dt)
         {
             var input = HypaInput.Current;
+            // A finger on the glass is also how you look and walk. A short tap takes the cup or the cowrie, a drag on the
+            // hat spins it, and that drag does not also turn the view. Quest still pinches.
+            if (HypaInput.AimsWithMouse(input)) { PhoneHands(dt); return; }
             var pinch = input.IsPinching;
             if (!input.TryGetRay(out var ray)) { _wasPinching = pinch; return; }
-            var mouse = HypaInput.AimsWithMouse(input);
-            var hold = ray.origin + ray.direction * (mouse ? 0.7f : 0.06f);
+            var hold = ray.origin + ray.direction * 0.06f;
             var cam = Camera.main != null ? Camera.main.transform : null;
             var slide = cam != null ? Vector3.Dot(hold, cam.right) : hold.x;
             Track(hold, dt);
@@ -494,27 +500,98 @@ namespace HypaStories
                 if (_held == _cup) CarryCup(ray, dt);
                 else _held.position = Vector3.Lerp(_held.position, hold, 1f - Mathf.Exp(-20f * dt));
             }
-            if (!pinch && _wasPinching)
+            if (!pinch && _wasPinching) LetGo(ray);
+            _wasPinching = pinch;
+        }
+
+        void PhoneHands(float dt)
+        {
+            _play.Update(p => DodoGame.WalkZone(p) || DodoGame.OnPanel());
+            // A press on a control or the walk stick does not move what you hold. With no playing finger down, the cup or
+            // the cowrie keeps its place on the screen, so it comes along when you walk.
+            var live = (_play.Down || _play.Ended) && !_play.Ignored;
+            if (live) { _playAt = _play.Position; _hasPlayAt = true; }
+            var cam = Camera.main;
+            if (cam != null && _hasPlayAt)
             {
-                if (_spinning) { _spinning = false; Released(); }
+                var ray = cam.ScreenPointToRay(_playAt);
+                var hold = ray.origin + ray.direction * 0.7f;
+                var slide = Vector3.Dot(hold, cam.transform.right);
+                if (live) Track(hold, dt);
+                if (_play.Began && !_play.Ignored && CanSpin()
+                    && (Vector3.Angle(ray.direction, _hat.position - ray.origin) < 32f || Vector3.Distance(hold, _hat.position) < 0.35f))
+                {
+                    _spinning = true; _prevSlide = slide; _stareAt = -1; _returnTo = null; _holdUntil = 0f; _audio.Tap();
+                }
+                if (_spinning && _play.Down)
+                {
+                    _yaw -= (slide - _prevSlide) * 420f;
+                    _prevSlide = slide;
+                    _yawLog.Enqueue((Time.time, _yaw));
+                    while (_yawLog.Count > 0 && _yawLog.Peek().t < Time.time - 0.3f) _yawLog.Dequeue();
+                }
                 if (_held != null)
                 {
-                    var t = _held; _held = null;
-                    if (t == _cup)
-                    {
-                        // letting go near the post sets the bowl down there; a flick is what used to throw it behind the friends
-                        if (Vector3.Distance(t.position, _root.TransformPoint(CupSpot)) < 0.34f) PlaceCup();
-                        else Return(t);
-                    }
-                    else
-                    {
-                        var aim = Vector3.Angle(ray.direction, BowlTarget - ray.origin);
-                        if (DodoGame.Flicked(HandSpeed(), aim, false)) Launch(t, false);
-                        else Return(t);
-                    }
+                    if (_held == _cup) CarryCup(ray, dt);
+                    else _held.position = Vector3.Lerp(_held.position, hold, 1f - Mathf.Exp(-20f * dt));
+                }
+                if (_play.Ended && !_play.Ignored)
+                {
+                    var swipe = _play.Swipe;
+                    if (_spinning) { _spinning = false; Released(); }
+                    else if (_held != null) PhoneLetGo(swipe);
+                    else if (DodoGame.PhoneTap(swipe.magnitude)) TryPick(ray, hold);
                 }
             }
-            _wasPinching = pinch;
+            DodoGame.HoldLook(_spinning || _held != null);
+        }
+
+        void TryPick(Ray ray, Vector3 hold)
+        {
+            var things = new List<Vector3>(); var ok = new List<bool>();
+            things.Add(_cup.position); ok.Add(_rules.Phase == HatPhase.Cup && _cup.gameObject.activeSelf && _flying != _cup);
+            things.Add(_cowrie.position); ok.Add(_rules.Phase == HatPhase.Offering && _cowrie.gameObject.activeSelf && _flying != _cowrie);
+            var pick = DodoGame.PickStone(ray, hold, things, ok, DodoGame.PhoneGrabCone);
+            if (pick >= 0) { _held = pick == 0 ? _cup : _cowrie; _audio.Tap(); }
+        }
+
+        void PhoneLetGo(Vector2 swipe)
+        {
+            var t = _held; _held = null;
+            if (t == _cup)
+            {
+                if (Vector3.Distance(t.position, _root.TransformPoint(CupSpot)) < 0.34f) PlaceCup();
+                else Return(t);
+                return;
+            }
+            var send = false;
+            var cam = Camera.main;
+            if (!DodoGame.PhoneTap(swipe.magnitude) && cam != null)
+            {
+                var onScreen = cam.WorldToScreenPoint(BowlTarget);
+                if (onScreen.z > 0f) send = DodoGame.PhoneFlick(swipe, _play.Start, new Vector2(onScreen.x, onScreen.y));
+            }
+            if (send) Launch(t, false);
+            else Return(t);
+        }
+
+        void LetGo(Ray ray)
+        {
+            if (_spinning) { _spinning = false; Released(); }
+            if (_held == null) return;
+            var t = _held; _held = null;
+            if (t == _cup)
+            {
+                // letting go near the post sets the bowl down there; a flick is what used to throw it behind the friends
+                if (Vector3.Distance(t.position, _root.TransformPoint(CupSpot)) < 0.34f) PlaceCup();
+                else Return(t);
+            }
+            else
+            {
+                var aim = Vector3.Angle(ray.direction, BowlTarget - ray.origin);
+                if (DodoGame.Flicked(HandSpeed(), aim, false)) Launch(t, false);
+                else Return(t);
+            }
         }
 
         readonly Queue<(float t, float yaw)> _yawLog = new Queue<(float, float)>();
@@ -901,10 +978,11 @@ namespace HypaStories
         void Hud()
         {
             var p = _rules.Phase;
+            var flat = HypaInput.AimsWithMouse(HypaInput.Current); // a finger or a mouse: tap to take, drag or flick to move
             string title, sub;
             switch (p)
             {
-                case HatPhase.Intro: title = "Eshu's hat"; sub = "Pinch the hat and slide your hand to spin it. Show each friend the colour on his badge."; break;
+                case HatPhase.Intro: title = "Eshu's hat"; sub = flat ? "Drag the hat to spin it. Show each friend the colour on his badge." : "Pinch the hat and slide your hand to spin it. Show each friend the colour on his badge."; break;
                 case HatPhase.Round:
                     title = $"Round {_rules.Round + 1} of {HatRules.Rounds}";
                     var l = _rules.Listener;
@@ -918,9 +996,9 @@ namespace HypaStories
                     break;
                 case HatPhase.Fight: title = "They're fighting!"; sub = "The quarrel boiled over. Eshu laughs. Try the round again."; break;
                 case HatPhase.Swap: title = "Eshu's trick"; sub = "The friends swap sides of the road. Watch the badges."; break;
-                case HatPhase.Cup: title = "One cup"; sub = "Pinch the calabash and set it on the post, under the hat."; break;
+                case HatPhase.Cup: title = "One cup"; sub = flat ? "Tap the calabash, then drag it onto the post, under the hat." : "Pinch the calabash and set it on the post, under the hat."; break;
                 case HatPhase.Drink: title = "Drink"; sub = "They bend and drink from the one cup, with both hands."; break;
-                case HatPhase.Offering: title = "For Eshu"; sub = "Pinch the cowrie and flick it into the bowl at the crossroads."; break;
+                case HatPhase.Offering: title = "For Eshu"; sub = flat ? "Tap the cowrie, then flick it toward the bowl at the crossroads." : "Pinch the cowrie and flick it into the bowl at the crossroads."; break;
                 default: title = "Both sides seen"; sub = "Two friends, one road, one cup. Eshu laughs, softly."; break;
             }
             _title.text = title; _sub.text = sub;

@@ -246,7 +246,7 @@ trip of the last few; with a round trip under about 200 ms the error is under 10
 | `live_langs` | `en,fr,es,sw` | G10 |
 | `live_voice` | `Gacrux` (a prebuilt woman's voice; if refused, `Aoede`; blank for the model's default, a man's) | G10 |
 | `talk_max_seconds` | `300` (one conversation with the old woman, for judges' cost) | G10 |
-| `proxy_daily_seconds_per_user` | `600` | G04 (server) |
+| `proxy_daily_seconds_per_user` | `1800` | G04 (server) |
 | `proxy_daily_requests_per_user` | `400` | G04 (server) |
 | `proxy_global_daily_seconds` | `20000` | G04 (server) |
 | `proxy_global_daily_requests` | `10000` | G04 (server) |

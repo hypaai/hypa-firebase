@@ -8,12 +8,20 @@ namespace HypaStories
     /// Phone and browser builds (no headset): walk with WASD or the arrow keys, or the on-screen stick (a thumb on the left of the
     /// screen); look around by dragging anywhere else, or with the right mouse button. Walking feeds <see cref="StoryInput.Move"/>
     /// like the Quest thumbstick, so the camp and the places move the same way. Looking turns the camera itself. A short tap or a
-    /// press that starts on a panel stays a tap or a pinch, never a look.
+    /// press that starts on a button stays a tap or a pinch, never a look. That is decided from where this finger went down, not
+    /// from whichever control the previous touch left lit.
     /// </summary>
     public sealed class ScreenControls : MonoBehaviour
     {
         const float LookDegreesPerPixel = 0.18f, DragStartPixels = 12f, MaxPitch = 70f;
         const float StickZone = 0.4f;      // left share of the screen (lower half) where a thumb grabs the stick
+
+        /// <summary>While a stone is in hand, a drag is the throw, not a turn of the head.</summary>
+        public static bool LookSuppressed;
+
+        /// <summary>The lower-left thumb zone. A touch there walks and must not pick up a stone.</summary>
+        public static bool InWalkZone(Vector2 screenPx) =>
+            screenPx.x < Screen.width * StickZone && screenPx.y < Screen.height * 0.5f;
         const float StickRadiusInches = 0.45f;
 
         Transform _cam;
@@ -98,12 +106,21 @@ namespace HypaStories
         {
             _pressAt = _last = at;
             _looking = false;
+            _blocked = HitsButton(at); // this finger landed on a button: a pinch, not a turn of the head
+        }
+
+        /// <summary>True when <paramref name="screen"/> is on a pinchable control, using the pointer's own reach.</summary>
+        static bool HitsButton(Vector2 screen)
+        {
+            var cam = Camera.main;
             var pointer = PinchPointer.Instance;
-            _blocked = pointer != null && pointer.Hover != null; // a press on a panel or button is a pinch, not a look
+            if (cam == null || pointer == null) return false;
+            return pointer.TargetAlong(cam.ScreenPointToRay(screen)) != null;
         }
 
         void Drag(Vector2 at, bool always)
         {
+            if (LookSuppressed && !always) return;
             if (!_looking && (always || (!_blocked && (at - _pressAt).magnitude > DragStartPixels))) { _looking = true; _last = at; }
             if (!_looking) return;
             var d = at - _last;

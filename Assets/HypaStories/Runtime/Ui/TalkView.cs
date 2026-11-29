@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HypaCore;
 using TMPro;
 using UnityEngine;
 
@@ -36,7 +37,7 @@ namespace HypaStories
             Root.SetParent(uiRoot, false);
             Follow = Root.gameObject.AddComponent<FollowView>();
             // lower than her face, as the hut's story panel: she stays in view over its top edge
-            Follow.Distance = 0.9f; Follow.Height = -0.55f; Follow.Threshold = 30f;
+            Follow.Distance = 0.9f; Follow.Height = PhoneUi.Active ? -0.32f : -0.55f; Follow.Threshold = 30f;
             Kit.Glass(Root, "Panel", new Vector3(0f, 0f, 0.006f), new Vector2(W, H), 0.04f);
 
             var kicker = Kit.Text(Root, "IN THE HUT", 0.0115f, new Vector3(-W / 2f + 0.16f, H / 2f - 0.036f, 0f), new Vector2(0.26f, 0.02f), KitTheme.Ember, TextAlignmentOptions.Left, KitFont.UiBold);
