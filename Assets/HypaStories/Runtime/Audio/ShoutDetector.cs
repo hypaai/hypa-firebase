@@ -1,3 +1,4 @@
+using HypaCore;
 using UnityEngine;
 #if UNITY_ANDROID && !UNITY_EDITOR
 using UnityEngine.Android;
@@ -29,13 +30,14 @@ namespace HypaStories
         {
             if (_clip != null) return;
 #if UNITY_ANDROID && !UNITY_EDITOR
-            if (!Permission.HasUserAuthorizedPermission(Permission.Microphone)) { Permission.RequestUserPermission(Permission.Microphone); return; }
+            // Asked once when the game starts. Asking again here would cover the answer countdown, and it would ask every frame.
+            if (!Permission.HasUserAuthorizedPermission(Permission.Microphone)) return;
 #endif
             if (Microphone.devices == null || Microphone.devices.Length == 0) return;
             _device = MicListener.Device(Microphone.devices);
             _clip = Microphone.Start(_device, true, Seconds, Rate);
             _read = 0; _loudFor = 0f;
-            Debug.Log("Hypa Stories: shout microphone open (" + _device + ").");
+            if (HypaTrace.Enabled) Debug.Log("Hypa Stories: shout microphone open (" + _device + ").");
         }
 
         public void End()
@@ -50,7 +52,7 @@ namespace HypaStories
             Microphone.End(_device);
             _clip = null; Level = 0f;
             RestoreSpeaker();
-            Debug.Log("Hypa Stories: shout microphone closed (" + why + ").");
+            if (HypaTrace.Enabled) Debug.Log("Hypa Stories: shout microphone closed (" + why + ").");
         }
 
         /// <summary>
@@ -60,14 +62,14 @@ namespace HypaStories
         /// </summary>
         static void RestoreSpeaker()
         {
-#if UNITY_ANDROID && !UNITY_EDITOR
+#if UNITY_ANDROID && !UNITY_EDITOR && HYPA_FLAT
             try
             {
                 using (var unity = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
                 using (var activity = unity.GetStatic<AndroidJavaObject>("currentActivity"))
                 using (var audio = activity.Call<AndroidJavaObject>("getSystemService", "audio"))
                     audio.Call("setMode", 0); // AudioManager.MODE_NORMAL
-                Debug.Log("Hypa Stories: phone audio back to normal.");
+                if (HypaTrace.Enabled) Debug.Log("Hypa Stories: phone audio back to normal.");
             }
             catch (System.Exception e)
             {

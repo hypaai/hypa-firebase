@@ -129,6 +129,7 @@ namespace HypaStories
                 _dodo.Play("Run", 0.1f);
             }
             _shout.enabled = true;
+            MicListener.RequestPermission(); // once, now, so the answer countdown is not covered by the system prompt
             _shout.Rest(1.2f); // the opening roar is not an answer
             _hud.gameObject.SetActive(true);
             _hud.GetComponent<FollowView>().Snap();

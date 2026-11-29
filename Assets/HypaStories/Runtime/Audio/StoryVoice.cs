@@ -228,8 +228,8 @@ namespace HypaStories
         {
             var token = ++_playToken;
             _skip = false;
-            if (line.Clip != null) { _speech.clip = line.Clip; _speech.volume = 1f; LogVoice(line.Clip.length); _speech.Play(); }
-            else { _fake = true; Debug.Log("Hypa Stories: voice line has no clip, so it plays silently."); }
+            if (line.Clip != null) { _speech.clip = line.Clip; _speech.volume = 1f; if (HypaTrace.Enabled) LogVoice(line.Clip.length); _speech.Play(); }
+            else { _fake = true; if (HypaTrace.Enabled) Debug.Log("Hypa Stories: voice line has no clip, so it plays silently."); }
             onStart?.Invoke(Time.realtimeSinceStartupAsDouble * 1000.0);
             var end = Time.realtimeSinceStartup + (line.Clip != null ? line.Clip.length + 0.5f : line.Seconds);
             try
@@ -263,10 +263,14 @@ namespace HypaStories
 
         static bool MicOpen()
         {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            return false; // Unity's Microphone does not work in a browser
+#else
             var devices = Microphone.devices;
             if (devices == null) return false;
             foreach (var d in devices) if (Microphone.IsRecording(d)) return true;
             return false;
+#endif
         }
 
         public void SkipCurrent() => _skip = true;
