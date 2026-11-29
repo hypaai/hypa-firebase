@@ -689,6 +689,14 @@ describe("story results", () => {
     assert.equal(stored.size, 0, "the rejected save is dropped and the later one is acknowledged");
   });
 
+  it("a save that times out is kept", async () => {
+    fake.txReject = { "users/player/stories/s": "deadline-exceeded" };
+    const c = await bridge();
+    await c("saveStory", { storyId: "s", finished: true, bestGameScore: 40, gamePlays: 1, updatedAt: 1 });
+    assert.equal(fake.docs["users/player/stories/s"], undefined);
+    assert.equal(stored.size, 1, "a timeout can clear, so the finished story stays queued");
+  });
+
   it("an account change during a send keeps that save", async () => {
     let release;
     fake.txHold = new Promise((r) => { release = r; });

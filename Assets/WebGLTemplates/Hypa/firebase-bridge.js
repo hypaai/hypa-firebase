@@ -938,15 +938,16 @@ async function sendPending() {
       });
       acknowledgeStory(id);
     } catch (e) {
-      // Offline, or the account changed while this save was in flight: keep it and stop this pass.
-      // Any other rejection is permanent. Drop it, or it stays first in line and blocks every later save.
+      // Drop only a save the server will never accept. A timeout, a busy server, a dead token, or no
+      // code at all can clear up, so those stay queued. An account change keeps the save too.
       const switched = auth.currentUser?.uid !== uid;
-      if (e.code === "unavailable" || switched) {
-        if (switched) console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
-        return false;
+      if (!switched && (e.code === "permission-denied" || e.code === "invalid-argument" || e.code === "failed-precondition")) {
+        console.warn("Hypa: story result not saved (" + e.code + ").");
+        acknowledgeStory(id);
+        continue;
       }
-      console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
-      acknowledgeStory(id);
+      if (e.code !== "unavailable") console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
+      return false;
     }
   }
   return true;
@@ -957,7 +958,7 @@ function flushStories() {
   if (flushing) { flushAgain = true; return flushing; }
   flushing = (async () => {
     // A result saved while a send is in flight is not in that send. Loop until the queue caught up.
-    // An offline or account-switch stop ends the pass, unless a save arrived during it.
+    // A retryable failure ends the pass, unless a save arrived during it.
     do {
       flushAgain = false;
       if (!await sendPending() && !flushAgain) return;
