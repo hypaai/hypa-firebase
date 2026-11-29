@@ -77,15 +77,24 @@ namespace HypaStories
                 var index = i;
                 var dot = Kit.Panel(_chrome, "Dot", Vector3.zero, new Vector2(0.012f, 0.012f), 0.006f,
                     KitTheme.Dim, KitTheme.Dim, KitTheme.Clear, 12, 0f);
-                // The mark grows when selected. Its tap box stays a sibling at scale 1, one spacing wide, so neighbours
-                // meet and never cover each other, and the box does not stick out toward the language chips.
-                var hit = new GameObject("Dot hit").transform;
-                hit.SetParent(_chrome, false);
-                var col = hit.gameObject.AddComponent<BoxCollider>();
-                col.size = new Vector3(DotGap, 0.06f, 0.02f);
-                hit.gameObject.AddComponent<PinchTarget>().OnPinch = k => { if (k == PinchKind.Short) Focus(index); };
+                if (phone)
+                {
+                    // The mark grows when selected. Its tap box stays a sibling at scale 1, one spacing wide, so neighbours
+                    // meet and never cover each other, and the box does not stick out toward the language chips.
+                    var hit = new GameObject("Dot hit").transform;
+                    hit.SetParent(_chrome, false);
+                    var col = hit.gameObject.AddComponent<BoxCollider>();
+                    col.size = new Vector3(DotGap, 0.06f, 0.02f);
+                    hit.gameObject.AddComponent<PinchTarget>().OnPinch = k => { if (k == PinchKind.Short) Focus(index); };
+                    _dotHits.Add(hit);
+                }
+                else
+                {
+                    var col = dot.gameObject.AddComponent<BoxCollider>();
+                    col.size = new Vector3(0.6f, 0.6f, 0.5f); // in the dot's padded scale: about 2.5 cm
+                    dot.gameObject.AddComponent<PinchTarget>().OnPinch = k => { if (k == PinchKind.Short) Focus(index); };
+                }
                 _dots.Add(dot);
-                _dotHits.Add(hit);
             }
 
             // languages: four chips a row, as many rows as it takes. On a phone each chip is a finger target, so the row is taller.
@@ -140,10 +149,13 @@ namespace HypaStories
             {
                 var on = i < Count;
                 _dots[i].gameObject.SetActive(on);
-                _dotHits[i].gameObject.SetActive(on);
                 var x = (i - (Count - 1) / 2f) * DotGap;
                 _dots[i].transform.localPosition = new Vector3(x, 0f, 0f);
-                _dotHits[i].localPosition = new Vector3(x, 0f, 0f);
+                if (PhoneUi.Active)
+                {
+                    _dotHits[i].gameObject.SetActive(on);
+                    _dotHits[i].localPosition = new Vector3(x, 0f, 0f);
+                }
             }
             _pos = _target = 0f;
             Layout(0f, true);

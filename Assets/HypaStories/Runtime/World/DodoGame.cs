@@ -354,7 +354,7 @@ namespace HypaStories
             var input = HypaInput.Current;
             // A finger on the glass is also how you look and walk, so a touch is not a hand pinch. A short tap near the
             // stones (or the fire) picks one up; a flick toward the fire, or toward Dodo, throws it. Quest still pinches.
-            if (HypaInput.AimsWithMouse(input)) { PhoneHands(input); return; }
+            if (HypaInput.AimsWithMouse(input)) { PhoneHands(); return; }
             var pinch = input.IsPinching;
             var hasRay = input.TryGetRay(out var ray);
             var hold = hasRay ? ray.origin + ray.direction * 0.06f : _lastHold;
@@ -374,10 +374,10 @@ namespace HypaStories
         }
 
         bool _pinchOnUi;
-        bool _phoneUi;
         Vector2 _phoneStart;
         Ray _phoneStartRay;
         bool _phoneHasRay;
+        readonly PlayPointer _play = new PlayPointer();
 
         /// <summary>A finger that barely moved. A drag that looks around is longer than this, so it does not pick up a stone.</summary>
         public const float PhoneTapPx = 28f;
@@ -397,34 +397,34 @@ namespace HypaStories
             return Vector2.Angle(swipe, to) <= PhoneFlickAim;
         }
 
-        void PhoneHands(IPinchInput input)
+        void PhoneHands()
         {
-            var down = input.IsPinching;
-            var hasRay = input.TryGetRay(out var ray);
-            var hold = hasRay ? ray.origin + ray.direction * 0.7f : _lastHold;
-            _lastHold = hold;
-            if (_held != null && _held.S == StoneState.Held) _held.T.position = hold;
-            HoldLook(_held != null);
-
-            var pos = (Vector2)Input.mousePosition;
-            if (down && !_wasPinching)
+            // The walk stick is its own finger. The stone follows the other one, and stays put while only the thumb is down.
+            _play.Update(p => WalkZone(p) || OnPanel());
+            var cam = Camera.main;
+            if (_play.Down && cam != null)
             {
-                _phoneStart = pos;
-                _phoneStartRay = ray;
-                _phoneHasRay = hasRay;
-                _phoneUi = OnPanel() || WalkZone(pos);
+                var ray = cam.ScreenPointToRay(_play.Position);
+                var hold = ray.origin + ray.direction * 0.7f;
+                _lastHold = hold;
+                if (_held != null && _held.S == StoneState.Held) _held.T.position = hold;
+                if (_play.Began) { _phoneStart = _play.Start; _phoneStartRay = ray; _phoneHasRay = true; }
             }
-            if (!down && _wasPinching && !_phoneUi)
+            if (_play.Ended && !_play.Ignored)
             {
-                var swipe = pos - _phoneStart;
-                if (_held != null) { if (swipe.magnitude >= PhoneFlickPx) PhoneThrow(swipe); }
+                var swipe = _play.Swipe;
+                if (_held != null)
+                {
+                    // A short tap puts the stone back, so a look is never stuck behind a stone you cannot throw.
+                    if (PhoneTap(swipe.magnitude) || swipe.magnitude >= PhoneFlickPx) PhoneThrow(swipe, PhoneTap(swipe.magnitude));
+                }
                 else if (PhoneTap(swipe.magnitude) && _phoneHasRay)
                     TryGrab(_phoneStartRay, _phoneStartRay.origin + _phoneStartRay.direction * 0.7f, PhoneGrabCone);
             }
-            _wasPinching = down;
+            HoldLook(_held != null);
         }
 
-        static bool WalkZone(Vector2 screenPx)
+        public static bool WalkZone(Vector2 screenPx)
         {
 #if HYPA_FLAT
             return ScreenControls.InWalkZone(screenPx);
@@ -433,14 +433,14 @@ namespace HypaStories
 #endif
         }
 
-        static void HoldLook(bool on)
+        public static void HoldLook(bool on)
         {
 #if HYPA_FLAT
             ScreenControls.LookSuppressed = on;
 #endif
         }
 
-        void PhoneThrow(Vector2 swipe)
+        void PhoneThrow(Vector2 swipe, bool drop)
         {
             var s = _held;
             _held = null;
@@ -449,12 +449,12 @@ namespace HypaStories
             var target = toFire ? _camp.transform.TransformPoint(new Vector3(0f, 0.25f, 0f)) : _dodo.Mouth;
             var cam = Camera.main;
             var send = false;
-            if (cam != null)
+            if (!drop && cam != null)
             {
                 var onScreen = cam.WorldToScreenPoint(target);
                 if (onScreen.z > 0f) send = PhoneFlick(swipe, _phoneStart, new Vector2(onScreen.x, onScreen.y));
             }
-            Launch(s, send, target, !toFire);
+            Launch(s, send, target, !toFire, Vector3.zero);
         }
 
         /// <summary>The hand's ray is on a panel button, or the pinch started on one. Shared with the hat game.</summary>
