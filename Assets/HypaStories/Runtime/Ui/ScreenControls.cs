@@ -8,7 +8,8 @@ namespace HypaStories
     /// Phone and browser builds (no headset): walk with WASD or the arrow keys, or the on-screen stick (a thumb on the left of the
     /// screen); look around by dragging anywhere else, or with the right mouse button. Walking feeds <see cref="StoryInput.Move"/>
     /// like the Quest thumbstick, so the camp and the places move the same way. Looking turns the camera itself. A short tap or a
-    /// press that starts on a panel stays a tap or a pinch, never a look.
+    /// press that starts on a button stays a tap or a pinch, never a look. That is decided from where this finger went down, not
+    /// from whichever control the previous touch left lit.
     /// </summary>
     public sealed class ScreenControls : MonoBehaviour
     {
@@ -105,8 +106,16 @@ namespace HypaStories
         {
             _pressAt = _last = at;
             _looking = false;
-            var pointer = PinchPointer.Instance;
-            _blocked = pointer != null && pointer.Hover != null; // a press on a panel or button is a pinch, not a look
+            _blocked = HitsButton(at); // this finger landed on a button: a pinch, not a turn of the head
+        }
+
+        /// <summary>True when <paramref name="screen"/> is on a pinchable control. The previous frame's hover is the last touch, which on a phone stays put after the finger lifts.</summary>
+        static bool HitsButton(Vector2 screen)
+        {
+            var cam = Camera.main;
+            if (cam == null) return false;
+            var ray = cam.ScreenPointToRay(screen);
+            return Physics.Raycast(ray, out var hit, 12f) && hit.collider.GetComponentInParent<PinchTarget>() != null;
         }
 
         void Drag(Vector2 at, bool always)

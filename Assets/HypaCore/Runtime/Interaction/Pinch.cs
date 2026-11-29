@@ -197,11 +197,35 @@ namespace HypaCore
         public bool TryGetRay(out Ray ray)
         {
             var cam = Camera.main;
-            if (cam == null) { ray = default; return false; }
-            ray = cam.ScreenPointToRay(Input.mousePosition, Camera.MonoOrStereoscopicEye.Mono);
+            if (cam == null || !AimPoint(out var point)) { ray = default; return false; }
+            ray = cam.ScreenPointToRay(point, Camera.MonoOrStereoscopicEye.Mono);
             return true;
         }
         public void Pulse() { }
+
+        /// <summary>
+        /// Where the pointer is aiming. A desktop cursor aims even while the button is up. On a phone the last touch
+        /// stays in <see cref="Input.mousePosition"/> after the finger lifts, so a resting finger aims at nothing:
+        /// otherwise the control that later appears in that spot lights up as if it were chosen.
+        /// </summary>
+        static bool AimPoint(out Vector3 point)
+        {
+            if (!PhoneUi.Active)
+            {
+                point = Input.mousePosition;
+                return true;
+            }
+            for (var i = 0; i < Input.touchCount; i++)
+            {
+                var t = Input.GetTouch(i);
+                if (t.phase == TouchPhase.Ended || t.phase == TouchPhase.Canceled) continue;
+                point = t.position;
+                return true;
+            }
+            if (Input.GetMouseButton(0)) { point = Input.mousePosition; return true; }
+            point = default;
+            return false;
+        }
     }
 
     /// <summary>
