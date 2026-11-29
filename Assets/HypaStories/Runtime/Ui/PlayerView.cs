@@ -224,6 +224,17 @@ namespace HypaStories
 
         public bool TransportEnabled => _pause.Interactable;
 
+        /// <summary>
+        /// The Ask button, on or off. Off in a Story Circle while another player's question is on: one question at a time, so Hypa is
+        /// never asked twice for the same moment of the story.
+        /// </summary>
+        public void SetAskEnabled(bool enabled) => _ask.Interactable = enabled;
+
+        public bool AskEnabled => _ask.Interactable;
+
+        /// <summary>What a tap on the disabled Ask button does (shows who is asking, with <see cref="ShowTip"/>).</summary>
+        public void SetAskBlocked(Action blocked) => _ask.OnBlocked = blocked;
+
         /// <summary>What a tap on a disabled play/pause or skip does (shows why, with <see cref="ShowTip"/>).</summary>
         public void SetTransportBlocked(Action blocked)
         {

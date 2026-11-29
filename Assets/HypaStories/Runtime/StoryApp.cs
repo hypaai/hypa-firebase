@@ -231,6 +231,7 @@ namespace HypaStories
             _player = new PlayerView(_ui, () => { if (!CircleGuest) _story.Jump(-1); }, () => { if (!CircleGuest) _story.TogglePause(); }, () => { if (!CircleGuest) _story.Jump(1); },
                 OpenTry, CornerTap, ExitPlay, ToggleSound, q => _ask.SubmitText(q), ToggleRoom);
             _player.SetTransportBlocked(ShowHostOnlyTip); // a guest's tap on the dimmed controls says why
+            _player.SetAskBlocked(ShowAskBusyTip);        // so does a tap on Ask while a friend's question is on
             // DEBUG=true in .env only: otherwise the panel is never made and no call is recorded
             if (HypaConfig.Current.DebugMode)
             {
@@ -889,6 +890,7 @@ namespace HypaStories
         void AskTap()
         {
             if (_screen != Screen.Play || _tryOpen) return;
+            if (OtherAsking) { ShowAskBusyTip(); return; }
             if (_ask.State == AskState.Idle) StartAsk();
             else if (_ask.State == AskState.Listening) _ask.StopListening();
             else _ask.Skip();
@@ -1006,9 +1008,16 @@ namespace HypaStories
         int _tipId;
 
         /// <summary>A guest tapped play/pause or skip: only the host moves the story in a circle.</summary>
-        void ShowHostOnlyTip()
+        void ShowHostOnlyTip() => ShowTipForAWhile("Only the host can control the story");
+
+        /// <summary>Another player's question is on (their turn, or their answer is still being spoken here): Ask waits for them.</summary>
+        bool OtherAsking => InCircle && _circle.AskLockedNow(_player != null && _player.ShowingOthersQuestion);
+
+        void ShowAskBusyTip() => ShowTipForAWhile(AskerName() + " is asking. Your turn next.");
+
+        void ShowTipForAWhile(string text)
         {
-            _player.ShowTip("Only the host can control the story");
+            _player.ShowTip(text);
             var id = ++_tipId;
             At(2f, () => { if (id == _tipId) _player.ShowTip(""); });
         }
@@ -1519,6 +1528,7 @@ namespace HypaStories
                 _player.SetProgress(s.T, _story.Duration);
                 _player.SetPauseLabel(_story.Ended ? "Replay" : _story.Paused ? "Resume" : "Pause");
                 _player.SetTransport(!CircleGuest); // the host leads a circle: a guest cannot pause, resume or skip
+                _player.SetAskEnabled(_tryOpen || !OtherAsking); // one question at a time: Ask is off while a friend's is on
                 if (_story.Ended && !_endNoted)
                 {
                     _endNoted = true;

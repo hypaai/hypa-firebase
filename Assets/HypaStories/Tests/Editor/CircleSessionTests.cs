@@ -148,6 +148,34 @@ namespace HypaStories.Tests
             Assert.AreEqual("resume 4", _aliceStory.Calls[_aliceStory.Calls.Count - 1]);
         }
 
+        [Test] public void AskIsLockedForEveryoneButTheAsker_WhileAQuestionIsOn()
+        {
+            HostAndGuest();
+            _aliceStory.Reach(4);
+            Assert.IsFalse(_alice.AskLockedNow(false));
+            Assert.IsFalse(_bob.AskLockedNow(false));
+
+            Assert.IsTrue(_bob.RequestAsk());
+            Assert.IsTrue(_alice.AskLockedNow(false), "the host cannot ask while the guest's question is on");
+            Assert.IsFalse(_bob.AskLockedNow(false), "the asker's own button is theirs");
+            Assert.IsFalse(_alice.RequestAsk(), "and a tap that gets through is refused too");
+
+            _bob.OnLocalSentence(0, "The drum was a gift.", true);
+            _bob.OnLocalAskEnded();
+            Assert.IsNull(_alice.Turn);
+            Assert.IsTrue(_alice.AskLockedNow(true), "still locked while the answer is being spoken here");
+            Assert.IsFalse(_alice.AskLockedNow(false), "free once it is over");
+        }
+
+        [Test] public void AskLocked_IsAboutAnotherPlayersTurn_OrTheirAnswerStillOn()
+        {
+            Assert.IsFalse(CircleSession.AskLocked(null, "me", false));
+            Assert.IsFalse(CircleSession.AskLocked("me", "me", false), "my own turn");
+            Assert.IsTrue(CircleSession.AskLocked("them", "me", false));
+            Assert.IsTrue(CircleSession.AskLocked(null, "me", true));
+            Assert.IsFalse(new CircleSession(new FakeRoomSync(new FakeRoomServer(), "solo"), "solo", null, () => En).AskLockedNow(true), "not in a room: nothing to wait for");
+        }
+
         [Test] public void TheOtherPlayersAnswer_IsTakenFromTheirClip_NeverAskedForAgain()
         {
             HostAndGuest();

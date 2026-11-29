@@ -343,6 +343,15 @@ namespace HypaStories
             return holder;
         }
 
+        /// <summary>
+        /// One question at a time. True while another player's question is on: their hand has the turn, or their answer is still being
+        /// spoken here (<paramref name="othersAnswerOn"/>). The Ask button is then disabled, so the room never asks Hypa twice.
+        /// </summary>
+        public static bool AskLocked(string turn, string uid, bool othersAnswerOn) => (turn != null && turn != uid) || othersAnswerOn;
+
+        /// <summary><see cref="AskLocked"/> for this device now.</summary>
+        public bool AskLockedNow(bool othersAnswerOn) => _room.Code != null && AskLocked(Turn, Uid, othersAnswerOn);
+
         /// <summary>Raise a hand / tap Ask. False when another player's question is on (the turn is locked) or you are not in a room.</summary>
         public bool RequestAsk()
         {

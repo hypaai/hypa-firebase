@@ -25,10 +25,11 @@ Without a Realtime Database URL in the config, every platform plays on `FakeRoom
    A starts telling at once.
 2. Player B: **Story Circle** → **Join with a code** → types the 5 letters on the pad → **Join**, or opens the link in Chrome. B's app
    loads the same story in the host's language and starts at the line A is on.
-3. Both hear each line together: the host announces each line 0.5 s ahead in server time and both start at that moment.
+3. Both hear each line together, in one voice: the host asks Hypa for the line once and shares the clip through the room, then announces it
+   0.5 s ahead in server time; both start at that moment, the guest playing the host's clip.
 4. Either raises a hand (Quest) or taps **Ask** (Q / H in the editor). The lower seat wins if both do at once. The storyteller turns to
-   the asker, both stop, the asker's device answers, the other device speaks each sentence as it comes, then "Now, where was I…" and the
-   story carries on together.
+   the asker, both stop, the asker's device answers and shares the speech of each sentence as it makes it, the other device plays those clips,
+   then "Now, where was I…" and the story carries on together. While one player's question is on, the other's Ask button is dimmed.
 5. Leaving: the story's back button. If the host leaves or drops for more than 10 s, the other player takes the room and carries on.
 
 Only the host's pause, previous and next buttons work; the guest follows.
@@ -137,5 +138,7 @@ started by the guest, and the guest leaving mid-game (the host still gets a resu
 - The host starts telling as soon as the room is made; a guest who joins later starts at the current line (no waiting room yet).
 - Android and iOS use REST (no Firebase Unity SDK in the project): presence is a 3-second heartbeat, so a dropped player shows as
   away after about 10 s rather than at once, and poses are separate HTTP writes (10 a second at most).
-- Each device speaks lines and answers itself; a slow voice on one device makes that device late for that line, never the other.
+- A line is asked of Hypa once and both devices play that clip. If the clip does not reach a device (the upload failed or the connection is
+  slow), that device waits 8 s (20 s for an answer) and then asks Hypa itself, in the room's voice. Needs the database rules with
+  `audio` and `audioIndex` (`firebase deploy --only database`); without them the clips are refused and each device asks for itself, as before.
 - One story language per room (the host's).
