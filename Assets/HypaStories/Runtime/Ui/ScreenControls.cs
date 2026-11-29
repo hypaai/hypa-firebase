@@ -14,6 +14,13 @@ namespace HypaStories
     {
         const float LookDegreesPerPixel = 0.18f, DragStartPixels = 12f, MaxPitch = 70f;
         const float StickZone = 0.4f;      // left share of the screen (lower half) where a thumb grabs the stick
+
+        /// <summary>While a stone is in hand, a drag is the throw, not a turn of the head.</summary>
+        public static bool LookSuppressed;
+
+        /// <summary>The lower-left thumb zone. A touch there walks and must not pick up a stone.</summary>
+        public static bool InWalkZone(Vector2 screenPx) =>
+            screenPx.x < Screen.width * StickZone && screenPx.y < Screen.height * 0.5f;
         const float StickRadiusInches = 0.45f;
 
         Transform _cam;
@@ -104,6 +111,7 @@ namespace HypaStories
 
         void Drag(Vector2 at, bool always)
         {
+            if (LookSuppressed && !always) return;
             if (!_looking && (always || (!_blocked && (at - _pressAt).magnitude > DragStartPixels))) { _looking = true; _last = at; }
             if (!_looking) return;
             var d = at - _last;

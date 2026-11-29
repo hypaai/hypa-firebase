@@ -147,6 +147,7 @@ namespace HypaStories
             if (_dodo != null) _dodo.gameObject.SetActive(false);
             _hud.gameObject.SetActive(false);
             _shout.enabled = false;
+            HoldLook(false);
             _camp.Village?.Celebrate(false);
             _camp.Teller.gameObject.SetActive(true);
             _camp.SetStory(null);
@@ -351,10 +352,12 @@ namespace HypaStories
         void Hands(float dt)
         {
             var input = HypaInput.Current;
+            // A finger on the glass is also how you look and walk, so a touch is not a hand pinch. A short tap near the
+            // stones (or the fire) picks one up; a flick toward the fire, or toward Dodo, throws it. Quest still pinches.
+            if (HypaInput.AimsWithMouse(input)) { PhoneHands(input); return; }
             var pinch = input.IsPinching;
             var hasRay = input.TryGetRay(out var ray);
-            var mouse = HypaInput.AimsWithMouse(input);
-            var hold = hasRay ? ray.origin + ray.direction * (mouse ? 0.7f : 0.06f) : _lastHold;
+            var hold = hasRay ? ray.origin + ray.direction * 0.06f : _lastHold;
             if (dt > 0f && hasRay)
             {
                 _track.Enqueue((hold, dt));
@@ -371,6 +374,88 @@ namespace HypaStories
         }
 
         bool _pinchOnUi;
+        bool _phoneUi;
+        Vector2 _phoneStart;
+        Ray _phoneStartRay;
+        bool _phoneHasRay;
+
+        /// <summary>A finger that barely moved. A drag that looks around is longer than this, so it does not pick up a stone.</summary>
+        public const float PhoneTapPx = 28f;
+        /// <summary>How far a flick must travel, and how close its direction must be to the fire or to Dodo.</summary>
+        public const float PhoneFlickPx = 48f, PhoneFlickAim = 55f;
+        /// <summary>Around the pile or the fire, not the whole view. Quest's cone is wider because a hand points.</summary>
+        public const float PhoneGrabCone = 28f;
+
+        public static bool PhoneTap(float movePx) => movePx <= PhoneTapPx;
+
+        /// <summary>The swipe points at <paramref name="target"/> on the screen, starting from <paramref name="from"/>.</summary>
+        public static bool PhoneFlick(Vector2 swipe, Vector2 from, Vector2 target)
+        {
+            if (swipe.magnitude < PhoneFlickPx) return false;
+            var to = target - from;
+            if (to.sqrMagnitude < 64f) return true;
+            return Vector2.Angle(swipe, to) <= PhoneFlickAim;
+        }
+
+        void PhoneHands(IPinchInput input)
+        {
+            var down = input.IsPinching;
+            var hasRay = input.TryGetRay(out var ray);
+            var hold = hasRay ? ray.origin + ray.direction * 0.7f : _lastHold;
+            _lastHold = hold;
+            if (_held != null && _held.S == StoneState.Held) _held.T.position = hold;
+            HoldLook(_held != null);
+
+            var pos = (Vector2)Input.mousePosition;
+            if (down && !_wasPinching)
+            {
+                _phoneStart = pos;
+                _phoneStartRay = ray;
+                _phoneHasRay = hasRay;
+                _phoneUi = OnPanel() || WalkZone(pos);
+            }
+            if (!down && _wasPinching && !_phoneUi)
+            {
+                var swipe = pos - _phoneStart;
+                if (_held != null) { if (swipe.magnitude >= PhoneFlickPx) PhoneThrow(swipe); }
+                else if (PhoneTap(swipe.magnitude) && _phoneHasRay)
+                    TryGrab(_phoneStartRay, _phoneStartRay.origin + _phoneStartRay.direction * 0.7f, PhoneGrabCone);
+            }
+            _wasPinching = down;
+        }
+
+        static bool WalkZone(Vector2 screenPx)
+        {
+#if HYPA_FLAT
+            return ScreenControls.InWalkZone(screenPx);
+#else
+            return false;
+#endif
+        }
+
+        static void HoldLook(bool on)
+        {
+#if HYPA_FLAT
+            ScreenControls.LookSuppressed = on;
+#endif
+        }
+
+        void PhoneThrow(Vector2 swipe)
+        {
+            var s = _held;
+            _held = null;
+            HoldLook(false);
+            var toFire = _rules.Phase == DodoPhase.Heat || _rules.Phase == DodoPhase.Intro;
+            var target = toFire ? _camp.transform.TransformPoint(new Vector3(0f, 0.25f, 0f)) : _dodo.Mouth;
+            var cam = Camera.main;
+            var send = false;
+            if (cam != null)
+            {
+                var onScreen = cam.WorldToScreenPoint(target);
+                if (onScreen.z > 0f) send = PhoneFlick(swipe, _phoneStart, new Vector2(onScreen.x, onScreen.y));
+            }
+            Launch(s, send, target, !toFire);
+        }
 
         /// <summary>The hand's ray is on a panel button, or the pinch started on one. Shared with the hat game.</summary>
         public static bool OnPanel()
@@ -404,11 +489,11 @@ namespace HypaStories
             return best;
         }
 
-        void TryGrab(Ray ray, Vector3 hold)
+        void TryGrab(Ray ray, Vector3 hold, float coneDegrees = 55f)
         {
             var pos = new List<Vector3>(); var ok = new List<bool>();
             foreach (var s in _stones) { pos.Add(s.T.position); ok.Add(Grabbable(s)); }
-            var i = PickStone(ray, hold, pos, ok);
+            var i = PickStone(ray, hold, pos, ok, coneDegrees);
             if (i < 0) return;
             var best = _stones[i];
             _held = best;
@@ -428,25 +513,30 @@ namespace HypaStories
             foreach (var (p, dt) in _track) { if (first == null) first = p; last = p; total += dt; }
             if (first != null && total > 1e-3f) v = (last - first.Value) / total;
 
+            var send = Flicked(v.magnitude, hasRay ? Vector3.Angle(ray.direction, target - ray.origin) : 180f, aiming == Aim.Fire);
+            Launch(s, send, target, aiming == Aim.Mouth, v);
+        }
+
+        void Launch(Stone s, bool send, Vector3 target, bool toMouth, Vector3 fumbleVel)
+        {
             var pos = s.T.position;
-            s.ToMouth = aiming == Aim.Mouth;
+            s.ToMouth = toMouth;
             s.Time = 0f;
-            if (Flicked(v.magnitude, hasRay ? Vector3.Angle(ray.direction, target - ray.origin) : 180f, aiming == Aim.Fire))
+            s.S = StoneState.Flying;
+            if (send)
             {
                 // a flick: it flies, guided all the way, into the fire (heating) or Dodo's mouth (fighting)
                 s.Vel = Lob(pos, target, Mathf.Clamp(Vector3.Distance(pos, target) * 0.16f, 0.45f, 0.9f));
                 s.Homing = true;
                 s.Thrown = true;
-                s.S = StoneState.Flying;
                 _audio.Effect("throw");
             }
             else
             {
                 // a fumble, not a throw: it goes back, and it does not cost a life
-                s.Vel = v;
+                s.Vel = fumbleVel;
                 s.Homing = false;
                 s.Thrown = false;
-                s.S = StoneState.Flying;
             }
         }
 
@@ -659,20 +749,23 @@ namespace HypaStories
         void Hud()
         {
             var p = _rules.Phase;
+            var flat = HypaInput.AimsWithMouse(HypaInput.Current);
             string title, sub;
             switch (p)
             {
                 case DodoPhase.Intro: title = "Dodo!"; sub = "It has come into the town. Only you can answer it."; break;
                 case DodoPhase.Heat:
-                    title = "Flick the stones into the fire";
+                    title = flat ? "Tap the stones into the fire" : "Flick the stones into the fire";
                     sub = _rules.Placed < DodoRules.Stones
-                        ? $"Pinch toward the slab, then flick.  {_rules.Placed}/{DodoRules.Stones}"
+                        ? flat
+                            ? $"Tap near the slab, then flick toward the fire.  {_rules.Placed}/{DodoRules.Stones}"
+                            : $"Pinch toward the slab, then flick.  {_rules.Placed}/{DodoRules.Stones}"
                         : "Wait until they glow red hot…";
                     break;
                 case DodoPhase.Roar: title = "“Who is able to fight with me?”"; sub = "Answer it!"; break;
                 case DodoPhase.Answer: title = "Say: “I am!”"; sub = _rules.Silences > 0 ? "Louder! It's waiting…" : "Shout it out loud (or pinch the button)."; break;
-                case DodoPhase.Approach: title = "Flick a hot stone at Dodo"; sub = "Pinch toward the fire, then flick."; break;
-                case DodoPhase.Window: title = "Flick it into its mouth!"; sub = $"{_rules.WindowLeft:0.0} s"; break;
+                case DodoPhase.Approach: title = "Flick a hot stone at Dodo"; sub = flat ? "Tap toward the fire, then flick toward Dodo." : "Pinch toward the fire, then flick."; break;
+                case DodoPhase.Window: title = flat ? "Flick it at Dodo!" : "Flick it into its mouth!"; sub = $"{_rules.WindowLeft:0.0} s"; break;
                 case DodoPhase.Swallow: title = $"It swallowed it!  {_rules.Hits}/{DodoRules.Stones}"; sub = _rules.Hits < DodoRules.Stones ? "But it is not finished…" : ""; break;
                 case DodoPhase.Missed: title = "Missed!"; sub = "Dodo steps closer. Get ready."; break;
                 case DodoPhase.Lost: title = "Dodo wins"; sub = "Try again, or hear the story once more."; break;

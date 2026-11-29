@@ -76,7 +76,9 @@ namespace HypaStories
                 var dot = Kit.Panel(_chrome, "Dot", Vector3.zero, new Vector2(0.012f, 0.012f), 0.006f,
                     KitTheme.Dim, KitTheme.Dim, KitTheme.Clear, 12, 0f);
                 var col = dot.gameObject.AddComponent<BoxCollider>();
-                col.size = new Vector3(phone ? 1.1f : 0.6f, phone ? 1.1f : 0.6f, 0.5f); // in the dot's (padded) scale: a fingertip on a phone, about 2.5 cm on Quest
+                // In the dot's padded scale: a fingertip on a phone, about 2.5 cm on Quest. On a phone the box must stay
+                // thin, or it sticks out toward the camera and a tap on the middle language chips hits a dot instead.
+                col.size = new Vector3(phone ? 1.1f : 0.6f, phone ? 1.1f : 0.6f, phone ? 0.04f : 0.5f);
                 dot.gameObject.AddComponent<PinchTarget>().OnPinch = k => { if (k == PinchKind.Short) Focus(index); };
                 _dots.Add(dot);
             }

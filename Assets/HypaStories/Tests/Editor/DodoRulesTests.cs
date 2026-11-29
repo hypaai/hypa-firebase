@@ -129,5 +129,20 @@ namespace HypaStories.Tests
             Assert.IsTrue(DodoGame.Flicked(0.1f, 20f, false), "or letting go while pointing at it");
             Assert.IsFalse(DodoGame.Flicked(0.1f, 90f, false), "a slow fumble pointing away goes back to the fire");
         }
+
+        [Test] public void Phone_AShortTapPicksUp_ALookDoesNot()
+        {
+            Assert.IsTrue(DodoGame.PhoneTap(8f), "a tap near the stones");
+            Assert.IsFalse(DodoGame.PhoneTap(80f), "dragging to look around");
+        }
+
+        [Test] public void Phone_AFlickTowardTheTargetThrows_AFlickAwayDoesNot()
+        {
+            var from = new UnityEngine.Vector2(100f, 400f);
+            var fire = new UnityEngine.Vector2(520f, 430f);
+            Assert.IsTrue(DodoGame.PhoneFlick(new UnityEngine.Vector2(180f, 12f), from, fire), "flick toward the fire");
+            Assert.IsFalse(DodoGame.PhoneFlick(new UnityEngine.Vector2(-180f, 0f), from, fire), "flick the other way");
+            Assert.IsFalse(DodoGame.PhoneFlick(new UnityEngine.Vector2(20f, 0f), from, fire), "a short nudge is not a throw");
+        }
     }
 }
