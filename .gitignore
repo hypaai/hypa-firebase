@@ -28,6 +28,9 @@
 *.obb
 hypa.local.json
 hypa.firebase.local.json
+# App Check debug token shared by every platform (tools/appcheck-debug.py): lets its holder pass App Check
+.appcheck-debug-token
+.appcheck-debug-token.registered
 **/StreamingAssets/*key*
 
 # Local / generated files that should never be committed
@@ -86,6 +89,9 @@ coverage/
 .secret.local
 Assets/HypaFirebase/Resources/hypa_client_config_local.json
 Assets/HypaFirebase/Resources/hypa_client_config_local.json.meta
+# the live config of the native apps with the App Check debug token (tools/appcheck-debug.py bake): local builds only
+Assets/HypaFirebase/Resources/hypa_firebase_local.json
+Assets/HypaFirebase/Resources/hypa_firebase_local.json.meta
 
 # Burst output from WebGL builds
 /Data/

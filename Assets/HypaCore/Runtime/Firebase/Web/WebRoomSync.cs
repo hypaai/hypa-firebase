@@ -36,7 +36,15 @@ namespace HypaCore.Hybrid.Web
         }
 
         public string Code { get; private set; }
-        public bool IsHost => Code != null && _info?.host != null && _info.host == _auth.Uid;
+        /// <summary>
+        /// The uid firebase-bridge.js used for the room: the signed-in user's, or the separate circle identity it falls back to when
+        /// that user's token can't be used (see <c>roomIdentity</c> there).
+        /// </summary>
+        public string Uid => _identity?.Uid;
+        /// <summary>From the <c>identity</c> the bridge returns with a create or join (who, which account, and why a fallback). A copy.</summary>
+        public RoomIdentity Identity => _identity?.Copy();
+        RoomIdentity _identity;
+        public bool IsHost => Code != null && _info?.host != null && _info.host == Uid;
         public long ServerTimeMs => _localNow() + _offset;
 
         public event Action<RoomInfo> RoomChanged;
@@ -50,7 +58,7 @@ namespace HypaCore.Hybrid.Web
         public async Task<string> CreateAsync(string storyId, string language, RoomPlayer me)
         {
             if (Code != null) throw new InvalidOperationException("Already in room " + Code + ".");
-            await _auth.SignInAnonymouslyAsync();
+            // No sign-in first: roomCreate picks a working identity itself, falling back to a circle identity if this user's token fails.
             for (var attempt = 0; ; attempt++)
             {
                 var code = RoomCode.New();
@@ -59,10 +67,11 @@ namespace HypaCore.Hybrid.Web
                 {
                     var info = await WebBridge.CallAsync("roomCreate", new JObject { ["code"] = code, ["storyId"] = storyId, ["language"] = language, ["me"] = Me(me, 0) });
                     _me = Seat(me, 0);
-                    Code = code;
+                    _identity = ReadIdentity(info, (string)info?["host"]);
+                    Code = (string)info?["code"] ?? code; // a retry as the circle identity takes a fresh code
                     _info = Info(info);
                     CommitEarly();
-                    return code;
+                    return Code;
                 }
                 catch (WebBridgeException e) when (e.Code == "taken" && attempt < MaxCodeTries - 1) { DropEarly(); }
                 catch { DropEarly(); throw; }
@@ -73,7 +82,6 @@ namespace HypaCore.Hybrid.Web
         {
             if (Code != null) throw new InvalidOperationException("Already in room " + Code + ".");
             var normalized = RoomCode.Normalize(code) ?? throw new RoomException(RoomError.NotFound, "No room " + code + ".");
-            await _auth.SignInAnonymouslyAsync();
             JToken result;
             ArmEarly();
             try
@@ -88,6 +96,7 @@ namespace HypaCore.Hybrid.Web
             catch (WebBridgeException e) when (e.Code == "expired") { DropEarly(); throw new RoomException(RoomError.Expired, "Room " + normalized + " has expired."); }
             catch { DropEarly(); throw; }
             _me = Seat(me, (int?)result["seat"] ?? 1);
+            _identity = ReadIdentity(result, null);
             Code = normalized;
             _info = Info(result["info"]);
             CommitEarly();
@@ -97,8 +106,9 @@ namespace HypaCore.Hybrid.Web
         public async Task LeaveAsync()
         {
             if (Code == null) return;
-            var close = IsHost && RoomHandover.NextHost(_players, _auth.Uid) == null; // nobody to take the room
+            var close = IsHost && !RoomLeave.OthersSeated(_players, Uid); // nobody else holds a seat, even offline
             Code = null;
+            ForgetRoom();
             try { await WebBridge.CallAsync("roomLeave", new JObject { ["closeRoom"] = close }); }
             catch (WebBridgeException) { /* logged in JS; the room forgets us when the connection goes */ }
             Closed?.Invoke();
@@ -109,6 +119,12 @@ namespace HypaCore.Hybrid.Web
             RequireHost();
             if (!RoomStates.Valid(state)) throw new ArgumentException("Unknown room state " + state + ".");
             return WebBridge.CallAsync("roomSetState", new JObject { ["state"] = state });
+        }
+
+        public Task SetStoryAsync(string storyId, string language)
+        {
+            RequireHost();
+            return WebBridge.CallAsync("roomSetStory", new JObject { ["storyId"] = storyId ?? "", ["language"] = language ?? "" });
         }
 
         public Task SetClockAsync(RoomClock clock)
@@ -164,6 +180,45 @@ namespace HypaCore.Hybrid.Web
             });
         }
 
+        public Task PublishAudioAsync(RoomAudio audio)
+        {
+            RequireRoom();
+            RoomAudioKey.Require(audio);
+            var clip = RoomAudioJson.Write(audio, true);
+            clip["key"] = audio.key;
+            return AudioCall("roomAudioPut", new JObject { ["audio"] = clip });
+        }
+
+        /// <summary>A shared-audio call; a refusal by the database becomes <see cref="RoomError.AudioRefused"/>.</summary>
+        static async Task<JToken> AudioCall(string method, JObject args = null)
+        {
+            try { return await WebBridge.CallAsync(method, args); }
+            catch (WebBridgeException e) when (Denied(e))
+            {
+                throw new RoomException(RoomError.AudioRefused, "The room does not accept shared audio (" + e.Code + ").");
+            }
+        }
+
+        static bool Denied(WebBridgeException e)
+            => string.Equals(e.Code, "denied", StringComparison.OrdinalIgnoreCase)
+               || (e.Code ?? "").IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0
+               || (e.Message ?? "").IndexOf("permission", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        public async Task<IReadOnlyDictionary<string, RoomAudio>> ListAudioAsync()
+        {
+            RequireRoom();
+            return RoomAudioJson.ReadAll((await AudioCall("roomAudioList"))?["clips"]);
+        }
+
+        public async Task<RoomAudio> GetAudioAsync(string key)
+        {
+            RequireRoom();
+            if (!RoomAudioKey.Valid(key)) return null;
+            var clip = (await AudioCall("roomAudioGet", new JObject { ["key"] = key }))?["clip"];
+            var audio = RoomAudioJson.Read(key, clip);
+            return audio != null && !string.IsNullOrEmpty(audio.data) ? audio : null;
+        }
+
         void RequireRoom() { if (Code == null) throw new RoomException(RoomError.NotInRoom, "Not in a room."); }
         void RequireHost() { RequireRoom(); if (!IsHost) throw new RoomException(RoomError.NotHost, "Only the host can do that."); }
 
@@ -180,6 +235,20 @@ namespace HypaCore.Hybrid.Web
                 return;
             }
             Dispatch(name, value);
+        }
+
+        /// <summary>
+        /// Drops what this client knew about the room it was in. Without it, rejoining a room whose players look the same as when
+        /// you left raised no <see cref="PlayersChanged"/>, so the new session never saw the friend who was still there.
+        /// </summary>
+        void ForgetRoom()
+        {
+            _info = null;
+            _playersRaw = null;
+            _players = new Dictionary<string, RoomPlayer>();
+            _poseSeen.Clear();
+            _lastPose = long.MinValue;
+            _takingOver = false;
         }
 
         void ArmEarly() { _acceptEarly = true; _early.Clear(); }
@@ -219,6 +288,14 @@ namespace HypaCore.Hybrid.Web
                     _info.state = state;
                     RoomChanged?.Invoke(Copy(_info));
                     break;
+                case "roomStory":
+                case "roomLanguage":
+                    var text = (string)value;
+                    if (text == null) return;
+                    if (name == "roomStory") { if (text == _info.storyId) return; _info.storyId = text; }
+                    else { if (text == _info.language) return; _info.language = text; }
+                    RoomChanged?.Invoke(Copy(_info)); // the host picked another story
+                    break;
                 case "roomClock":
                     if (!(value is JObject c)) return;
                     ClockChanged?.Invoke(new RoomClock { lineIndex = (int?)c["lineIndex"] ?? 0, startedAtServerMs = (long?)c["startedAtServerMs"] ?? 0, paused = (bool?)c["paused"] ?? false });
@@ -230,7 +307,7 @@ namespace HypaCore.Hybrid.Web
                     if (!(value is JObject poses)) return;
                     foreach (var pair in poses)
                     {
-                        if (pair.Key == _auth.Uid || !(pair.Value is JObject p)) continue;
+                        if (pair.Key == Uid || !(pair.Value is JObject p)) continue;
                         var t = (long?)p["t"] ?? 0;
                         if (_poseSeen.TryGetValue(pair.Key, out var seen) && t <= seen) continue;
                         _poseSeen[pair.Key] = t;
@@ -249,7 +326,7 @@ namespace HypaCore.Hybrid.Web
                     break;
                 case "roomClosed":
                     Code = null;
-                    _playersRaw = null;
+                    ForgetRoom();
                     Closed?.Invoke();
                     break;
             }
@@ -293,7 +370,7 @@ namespace HypaCore.Hybrid.Web
 
         void CheckHandover()
         {
-            if (_takingOver || _info == null || !RoomHandover.HostGone(_players, _info.host) || RoomHandover.NextHost(_players, _info.host) != _auth.Uid) return;
+            if (_takingOver || _info == null || !RoomHandover.HostGone(_players, _info.host) || RoomHandover.NextHost(_players, _info.host) != Uid) return;
             _ = TakeOverAsync();
         }
 
@@ -303,6 +380,25 @@ namespace HypaCore.Hybrid.Web
             try { await WebBridge.CallAsync("roomTakeOver"); } // the host listener brings the change back
             catch (WebBridgeException) { }
             finally { _takingOver = false; }
+        }
+
+        /// <summary>
+        /// The bridge's <c>identity</c> ({ uid, account, accountType, fallback, reason }). An older bridge sent only <c>uid</c>, or
+        /// nothing: then it is the signed-in user (or the host it wrote, for a create).
+        /// </summary>
+        RoomIdentity ReadIdentity(JToken result, string host)
+        {
+            if (result?["identity"] is JObject id && !string.IsNullOrEmpty((string)id["uid"]))
+            {
+                var fallback = (bool?)id["fallback"] ?? false;
+                var type = (string)id["accountType"];
+                if (!RoomAccountTypes.Valid(type)) type = RoomAccountTypes.Unknown;
+                return fallback
+                    ? RoomIdentity.Circle((string)id["uid"], (string)id["account"], type, (string)id["reason"])
+                    : RoomIdentity.Own((string)id["uid"], type);
+            }
+            var uid = (string)result?["uid"] ?? host ?? _auth.Uid;
+            return RoomIdentity.Own(uid, RoomAccountTypes.Unknown);
         }
 
         static JObject Me(RoomPlayer me, int seat) => new JObject

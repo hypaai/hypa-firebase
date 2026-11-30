@@ -118,13 +118,15 @@ namespace HypaCore.Tests
         }
 
         [TestCase("http://public.example")]
+        [TestCase("http://8.8.8.8:5002")]
         [TestCase("ftp://localhost")]
         [TestCase("not-a-url")]
         public void Config_RejectsUnsafeProxyUrls(string url)
             => Assert.Throws<ArgumentException>(() => new HypaConfig(url));
 
-        [Test] public void Config_AllowsLoopbackEmulator()
-            => Assert.IsTrue(new HypaConfig("http://127.0.0.1:5001").HasProxy);
+        [TestCase("http://127.0.0.1:5001"), TestCase("http://192.168.202.218:5002"), TestCase("http://10.0.0.4:5002"), TestCase("http://my-mac.local:5002")]
+        public void Config_AllowsEmulatorsOnThisComputerOrTheLocalNetwork(string url)
+            => Assert.IsTrue(new HypaConfig(url).HasProxy);
 
         [Test] public void Config_DebugIsOff_UnlessSaidTrue()
         {
@@ -355,6 +357,18 @@ namespace HypaCore.Tests
             r.Update(true, 1, null, SlideOk, out _);
             Assert.AreEqual(PinchKind.Short, r.Update(false, 1.3, "word", SlideOk, out target));
             Assert.IsNull(target, "a word never picks up a stray pinch");
+        }
+
+        [Test] public void Router_Drop_LetsTheNextFingerStartClean()
+        {
+            var r = Router();
+            r.Update(true, 0, "thumb", SlideOk, out _);
+            r.Drop();
+            Assert.IsNull(r.Pressed, "the finger already down is forgotten");
+            Assert.AreEqual(PinchKind.None, r.Update(true, 0.2, "button", SlideOk, out _));
+            Assert.AreEqual("button", r.Pressed);
+            Assert.AreEqual(PinchKind.Short, r.Update(false, 0.4, "button", SlideOk, out var target));
+            Assert.AreEqual("button", target);
         }
 
         [Test] public void FitLineHeight_ShrinksOnlyWhenNeeded_AndNotBelowTheFloor()

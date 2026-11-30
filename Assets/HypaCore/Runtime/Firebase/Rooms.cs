@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using Newtonsoft.Json.Linq;
 
 namespace HypaCore.Hybrid
 {
@@ -92,6 +93,105 @@ namespace HypaCore.Hybrid
         public const int MaxTextLength = 1000;
     }
 
+    /// <summary>
+    /// A spoken line shared with the room (<c>rooms/{code}/audio/{key}</c>, with its details also in <c>audioIndex/{key}</c>): the
+    /// device that asked for the speech publishes the clip once, and every other device plays those same bytes instead of asking
+    /// for speech again, so both players hear one voice. A clip is never rewritten: the first one published under a key stays.
+    /// </summary>
+    [Serializable]
+    public sealed class RoomAudio
+    {
+        /// <summary>See <see cref="RoomAudioKey"/>.</summary>
+        public string key;
+        /// <summary>Who made it (the sender); set by the implementation.</summary>
+        public string uid;
+        /// <summary>The language code the line is spoken in.</summary>
+        public string lang;
+        /// <summary>The audio's type, e.g. "audio/wav" or "audio/mpeg".</summary>
+        public string mime;
+        /// <summary>The model that spoke ("provider/model") and its voice: a device that has to speak this language asks for the same.</summary>
+        public string model, voice;
+        public int sampleRate;
+        /// <summary>The audio's size in bytes.</summary>
+        public int bytes;
+        /// <summary>Server time the clip was published, Unix ms; set by the server.</summary>
+        public long at;
+        /// <summary>The audio, base64. Null in a listing (<see cref="IRoomSync.ListAudioAsync"/>): fetch it with <see cref="IRoomSync.GetAudioAsync"/>.</summary>
+        public string data;
+    }
+
+    /// <summary>Keys and limits for <see cref="RoomAudio"/>.</summary>
+    public static class RoomAudioKey
+    {
+        public const int KeyLength = 20;
+        /// <summary>The biggest base64 string a clip may carry (about 7.5 MB of audio, over a minute of speech). The Firebase JS SDK refuses a string over 10,485,760 bytes.</summary>
+        public const int MaxDataLength = 10_000_000;
+        static readonly Regex Pattern = new Regex("^[0-9a-f]{" + KeyLength + "}$");
+
+        /// <summary>The key for a line: the same text in the same language is the same key on every device.</summary>
+        public static string For(string language, string text)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var hash = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes((language ?? "") + "\n" + (text ?? "")));
+                var chars = new char[KeyLength];
+                for (var i = 0; i < KeyLength; i++) chars[i] = "0123456789abcdef"[(i % 2 == 0 ? hash[i / 2] >> 4 : hash[i / 2]) & 0xF];
+                return new string(chars);
+            }
+        }
+
+        public static bool Valid(string key) => key != null && Pattern.IsMatch(key);
+
+        /// <summary>What a clip needs to be published: a key, some audio and a type.</summary>
+        public static bool Publishable(RoomAudio a)
+            => a != null && Valid(a.key) && !string.IsNullOrEmpty(a.data) && a.data.Length <= MaxDataLength && !string.IsNullOrEmpty(a.mime);
+
+        /// <summary>Throws what <see cref="IRoomSync.PublishAudioAsync"/> promises for a clip the room would refuse.</summary>
+        public static void Require(RoomAudio a)
+        {
+            if (a != null && a.data != null && a.data.Length > MaxDataLength) throw new RoomException(RoomError.AudioTooLarge, "That clip is too large to share.");
+            if (!Publishable(a)) throw new ArgumentException("A shared clip needs a key, audio and a type.");
+        }
+    }
+
+    /// <summary>The database's JSON for a <see cref="RoomAudio"/>, shared by the web and REST clients.</summary>
+    public static class RoomAudioJson
+    {
+        /// <summary>What a player writes: everything but the sender and the time, which the writer adds. <paramref name="withData"/> false is the listing entry.</summary>
+        public static JObject Write(RoomAudio a, bool withData)
+        {
+            var json = new JObject
+            {
+                ["lang"] = a.lang ?? "", ["mime"] = a.mime, ["model"] = a.model ?? "", ["voice"] = a.voice ?? "", ["sampleRate"] = Math.Max(0, a.sampleRate),
+                ["bytes"] = Math.Max(1, a.bytes),
+            };
+            if (withData) json["data"] = a.data;
+            return json;
+        }
+
+        /// <summary>A clip from the database (or the bridge). Null if it is not an object.</summary>
+        public static RoomAudio Read(string key, JToken t)
+        {
+            if (!(t is JObject o)) return null;
+            return new RoomAudio
+            {
+                key = (string)o["key"] ?? key, uid = (string)o["uid"], lang = (string)o["lang"], mime = (string)o["mime"], model = (string)o["model"],
+                voice = (string)o["voice"], sampleRate = (int?)o["sampleRate"] ?? 0, bytes = (int?)o["bytes"] ?? 0, at = (long?)o["at"] ?? 0, data = (string)o["data"],
+            };
+        }
+
+        /// <summary>A listing: an object of entries by key, or an array of entries that carry their key.</summary>
+        public static IReadOnlyDictionary<string, RoomAudio> ReadAll(JToken t)
+        {
+            var all = new Dictionary<string, RoomAudio>();
+            if (t is JObject o)
+                foreach (var pair in o) { var a = Read(pair.Key, pair.Value); if (a != null) all[pair.Key] = a; }
+            else if (t is JArray list)
+                foreach (var item in list) { var a = Read(null, item); if (a?.key != null) all[a.key] = a; }
+            return all;
+        }
+    }
+
     /// <summary>Seats at the fire.</summary>
     public static class RoomSeats
     {
@@ -145,6 +245,22 @@ namespace HypaCore.Hybrid
         /// <summary>True when the host is missing from the room or offline, so another player may take it.</summary>
         public static bool HostGone(IReadOnlyDictionary<string, RoomPlayer> players, string hostUid)
             => hostUid != null && (!players.TryGetValue(hostUid, out var host) || host == null || !host.online);
+    }
+
+    /// <summary>What happens to the room when a player leaves.</summary>
+    public static class RoomLeave
+    {
+        /// <summary>
+        /// Whether anyone other than <paramref name="uid"/> still holds a seat, online or not. A host leaving closes the room only
+        /// when nobody does: a friend who dropped for a moment (a page reload, a tunnel) can still come back and take the room.
+        /// Rooms nobody returns to are removed by the scheduled cleanup after two hours.
+        /// </summary>
+        public static bool OthersSeated(IReadOnlyDictionary<string, RoomPlayer> players, string uid)
+        {
+            if (players == null) return false;
+            foreach (var p in players) if (p.Key != uid && p.Value != null) return true;
+            return false;
+        }
     }
 
     /// <summary><c>rooms/{code}/game/{uid}</c>.</summary>
@@ -226,7 +342,94 @@ namespace HypaCore.Hybrid
             ? uri.GetLeftPart(UriPartial.Authority) : null;
     }
 
-    public enum RoomError { NotFound, Full, Expired, NotHost, NotInRoom, NotYourTurn }
+    /// <summary>What kind of account a room identity stands for (<see cref="RoomIdentity.AccountType"/>).</summary>
+    public static class RoomAccountTypes
+    {
+        /// <summary>An anonymous Firebase user (every player starts as one).</summary>
+        public const string Anonymous = "anonymous";
+        /// <summary>A user linked to Google, Apple or another provider, or signed in with a custom token.</summary>
+        public const string Linked = "linked";
+        /// <summary>The device had no sign-in at all, so the circle identity stands for nobody known.</summary>
+        public const string None = "none";
+        /// <summary>Signed in, but the kind could not be read (no token to read it from).</summary>
+        public const string Unknown = "unknown";
+
+        public static bool Valid(string type) => type == Anonymous || type == Linked || type == None || type == Unknown;
+
+        /// <summary>The type for a token's <c>firebase.sign_in_provider</c> claim: "anonymous", anything else is linked, none is unknown.</summary>
+        public static string FromProvider(string provider)
+            => string.IsNullOrEmpty(provider) ? Unknown : provider == "anonymous" ? Anonymous : Linked;
+    }
+
+    /// <summary>Why a room uses the circle identity instead of the signed-in user (<see cref="RoomIdentity.Reason"/>).</summary>
+    public static class RoomFallbackReasons
+    {
+        /// <summary>Nobody is signed in on the device, and signing in failed.</summary>
+        public const string NoSignIn = "no_sign_in";
+        /// <summary>The user is signed in but their ID token could not be fetched (expired or revoked session, deleted or disabled account).</summary>
+        public const string TokenFailed = "token_failed";
+        /// <summary>Fetching the user's ID token never finished.</summary>
+        public const string TokenTimeout = "token_timeout";
+        /// <summary>The database refused the user's token.</summary>
+        public const string Refused = "refused";
+        /// <summary>A room write as the user never finished (a token the database would not take, so it waited).</summary>
+        public const string WriteTimeout = "write_timeout";
+
+        public static bool Valid(string reason) => reason == NoSignIn || reason == TokenFailed || reason == TokenTimeout || reason == Refused || reason == WriteTimeout;
+    }
+
+    /// <summary>
+    /// Who this client is in a room, and who it stands for, so every room entry can be traced to the player (docs/contracts.md,
+    /// section 4, "Room identity"). When <see cref="Fallback"/> is false, <see cref="Uid"/> is the player's own uid. When it is true,
+    /// <see cref="Uid"/> is the circle identity, and <c>circleLinks/{Uid}</c> records <see cref="Account"/>, <see cref="AccountType"/>
+    /// and <see cref="Reason"/> for the server.
+    /// </summary>
+    [Serializable]
+    public sealed class RoomIdentity
+    {
+        /// <summary>The uid in the room.</summary>
+        public string Uid;
+        /// <summary>The player's own uid, signed in on this device; null when there was no sign-in at all.</summary>
+        public string Account;
+        /// <summary>See <see cref="RoomAccountTypes"/>.</summary>
+        public string AccountType = RoomAccountTypes.Unknown;
+        /// <summary>True when <see cref="Uid"/> is the circle identity, not the player's own.</summary>
+        public bool Fallback;
+        /// <summary>See <see cref="RoomFallbackReasons"/>; null when <see cref="Fallback"/> is false.</summary>
+        public string Reason;
+
+        public static RoomIdentity Own(string uid, string accountType) => new RoomIdentity { Uid = uid, Account = uid, AccountType = accountType ?? RoomAccountTypes.Unknown };
+
+        public static RoomIdentity Circle(string circleUid, string account, string accountType, string reason) => new RoomIdentity
+        {
+            Uid = circleUid, Account = string.IsNullOrEmpty(account) ? null : account,
+            AccountType = string.IsNullOrEmpty(account) ? RoomAccountTypes.None : accountType ?? RoomAccountTypes.Unknown,
+            Fallback = true, Reason = reason,
+        };
+
+        public RoomIdentity Copy() => new RoomIdentity { Uid = Uid, Account = Account, AccountType = AccountType, Fallback = Fallback, Reason = Reason };
+
+        /// <summary>For logs: the uids and the reason, never a token.</summary>
+        public override string ToString() => Fallback
+            ? $"circle identity {Uid} for {(Account ?? "no account")} ({AccountType}, {Reason})"
+            : $"{Uid} ({AccountType})";
+    }
+
+    /// <summary>
+    /// <c>circleLinks/{circleUid}</c>: written by a circle identity about itself each time a room falls back to it, and read only
+    /// on the server (Functions, the console), to trace a room's player to their account.
+    /// </summary>
+    public static class CircleLinks
+    {
+        public const string Path = "circleLinks";
+        public const int MaxAccountLength = 128;
+    }
+
+    /// <summary>
+    /// <see cref="AudioRefused"/>: the database will not carry shared clips for this room (rules without <c>audio</c>/<c>audioIndex</c>,
+    /// e.g. not yet deployed). Each device then speaks for itself.
+    /// </summary>
+    public enum RoomError { NotFound, Full, Expired, NotHost, NotInRoom, NotYourTurn, AudioTooLarge, AudioRefused }
 
     public sealed class RoomException : Exception
     {

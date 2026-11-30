@@ -8,13 +8,13 @@ export const CHAT_FALLBACK_MODELS = [
   "meta/meta-models/Muse-Glimmer-30B:deepinfra",
   "meta/muse-wonder-1.0",
 ] as const;
-export const TTS_TIER_TIMEOUT_MS = { flashLite: 7_000, flash: 8_000, hypa: 12_000 } as const;
-export const ASR_TIER_TIMEOUT_MS = { flashLite: 7_000, flash: 9_000, hypa: 12_000 } as const;
+export const TTS_TIER_TIMEOUT_MS = { flashLite: 7_000, flash: 8_000, hypa: 40_000 } as const;
+export const ASR_TIER_TIMEOUT_MS = { flashLite: 7_000, flash: 9_000, hypa: 30_000 } as const;
 export const CHAT_TIER_TIMEOUT_MS = {
   flashLite: 5_000,
   flash: 6_000,
   pro: 8_000,
-  hypa: 12_000,
+  hypa: 20_000,
   hypaPerModel: 5_000,
 } as const;
 export const TIMEOUT_MS = {
@@ -39,7 +39,7 @@ export const TTS_CHARS_PER_SECOND = 15;
 export const MAX_INLINE_AUDIO_BYTES = 8 * 1024 * 1024;
 
 export const DEFAULT_LIMITS = {
-  userSecondsPerDay: 600,
+  userSecondsPerDay: 1800,
   userRequestsPerDay: 400,
   globalSecondsPerDay: 20_000,
   globalRequestsPerDay: 10_000,

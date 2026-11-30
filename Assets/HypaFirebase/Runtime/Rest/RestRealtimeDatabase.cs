@@ -108,7 +108,8 @@ namespace HypaFirebase.Rest
         {
             var token = await _auth.IdTokenAsync().ConfigureAwait(false);
             var req = new HttpRequestMessage(method, $"{_config.DatabaseUrl}/{path.Trim('/')}.json?auth={Uri.EscapeDataString(token)}");
-            req.Headers.TryAddWithoutValidation(ProxyApi.AppCheckHeader, await _auth.AppCheckTokenAsync().ConfigureAwait(false));
+            var appCheck = await _auth.AppCheckTokenAsync().ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(appCheck)) req.Headers.TryAddWithoutValidation(ProxyApi.AppCheckHeader, appCheck);
             return req;
         }
 

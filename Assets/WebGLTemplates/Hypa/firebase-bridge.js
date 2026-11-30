@@ -4,12 +4,12 @@
 // Tokens are returned to C# only; nothing here logs a token.
 import { initializeApp } from "firebase/app";
 import {
-  getAuth, connectAuthEmulator, onAuthStateChanged, signInAnonymously, signOut, linkWithPopup, GoogleAuthProvider, OAuthProvider,
+  getAuth, connectAuthEmulator, onAuthStateChanged, signInAnonymously, signOut, linkWithPopup, signInWithCredential, GoogleAuthProvider, OAuthProvider,
 } from "firebase/auth";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from "firebase/app-check";
 import {
-  initializeFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocFromCache, setDoc, onSnapshot,
-  collection, addDoc,
+  initializeFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocFromCache, setDoc, runTransaction, onSnapshot,
+  collection, addDoc, getDocs,
 } from "firebase/firestore";
 import {
   getRemoteConfig, ensureInitialized, fetchAndActivate, getAll,
@@ -34,6 +34,7 @@ let signingIn, recoveringAuth;
 const invalidEmulatorSession = new Set([
   "auth/invalid-refresh-token", "auth/invalid-user-token", "auth/user-token-expired", "auth/user-not-found",
 ]);
+let firebaseConfig = null, appCheckSiteKey = null; // kept for the circle identity's own app (roomIdentity)
 const cloudModels = new Map();
 // Progress: the newest updatedAt this page has seen (set once it has loaded or saved, so the first snapshot is not "news"),
 // and a save waiting for sign-in (first launch, still offline).
@@ -42,14 +43,26 @@ let known = null, pendingSave = null, unwatch = null;
 function init(config, ctx) {
   sendEvent = ctx.event;
   usingEmulators = config.emulators === true;
+  // Google sign-in (Sign in to sync) needs an auth domain; the emulators serve its popup themselves, so any name will do.
+  if (usingEmulators && !config.firebase.authDomain) config.firebase.authDomain = config.firebase.projectId + ".firebaseapp.com";
+  firebaseConfig = config.firebase;
+  // the circle identity's app needs App Check too; on a local page the debug token stands in for a missing site key
+  appCheckSiteKey = config.recaptchaEnterpriseSiteKey || (!config.emulators && isLocalPage() && config.appCheckDebugToken ? "debug-token-only" : null);
+  if (config.roomTimeoutMs > 0) tokenMs = writeMs = config.roomTimeoutMs; // tests only
+  if (config.roomHandoverWaitMs >= 0) handoverWaitMs = config.roomHandoverWaitMs; // tests only
   const app = initializeApp(config.firebase);
-  // The emulators do not check App Check, so it stays off there. The real project on localhost (?firebase=live) uses the
-  // App Check debug provider: register the token printed in the console in the Firebase console.
+  // The emulators do not check App Check, so it stays off there. The real project from a local page uses the App Check debug
+  // provider: the shared token from tools/appcheck-debug.py if the local config has one (registered for every platform), else a
+  // token the SDK prints in the console for you to register. Never on a public page.
   if (!config.emulators) {
-    if (location.hostname === "localhost" || location.hostname === "127.0.0.1") self.FIREBASE_APPCHECK_DEBUG_TOKEN = true;
-    if (config.recaptchaEnterpriseSiteKey) {
+    const local = isLocalPage();
+    if (local) self.FIREBASE_APPCHECK_DEBUG_TOKEN = config.appCheckDebugToken || true;
+    // With a debug token the SDK never asks reCAPTCHA, so a local page needs no site key: a missing one must not switch
+    // App Check off there (the live services would then refuse every call).
+    const siteKey = config.recaptchaEnterpriseSiteKey || (local && config.appCheckDebugToken ? "debug-token-only" : "");
+    if (siteKey) {
       appCheck = initializeAppCheck(app, {
-        provider: new ReCaptchaEnterpriseProvider(config.recaptchaEnterpriseSiteKey), isTokenAutoRefreshEnabled: true,
+        provider: new ReCaptchaEnterpriseProvider(siteKey), isTokenAutoRefreshEnabled: true,
       });
     } else {
       console.warn("Hypa: no reCAPTCHA Enterprise site key, so App Check is off and enforced services will refuse calls.");
@@ -69,25 +82,56 @@ function init(config, ctx) {
     rtdb = getDatabase(app);
     if (config.emulators) connectDatabaseEmulator(rtdb, location.hostname, 9000);
     onValue(ref(rtdb, ".info/serverTimeOffset"), (s) => sendEvent("roomOffset", s.val() || 0));
-    onValue(ref(rtdb, ".info/connected"), (s) => { if (s.val() === true) rejoinPresence(); });
+    onValue(ref(rtdb, ".info/connected"), (s) => {
+      if (s.val() !== true) return;
+      flushStories(); // a story result queued offline merges with the server copy once the connection is back
+      if (room && room.db === rtdb) rejoinPresence();
+    });
   }
   rc = getRemoteConfig(app);
   ai = getAI(app, { backend: new GoogleAIBackend() });
+  let accountUid;
   onAuthStateChanged(auth, (user) => {
-    sendEvent("uid", user ? user.uid : null);
+    const next = user ? user.uid : null;
+    const previous = accountUid;
+    accountUid = next;
+    sendEvent("uid", next);
     watchProgress(user);
-    if (user && pendingSave) { const p = pendingSave; pendingSave = null; writeProgress(user, p); }
+    if (user) ready.then(() => flushStories()).catch(() => {});
+    // A save made before the first sign-in belongs to that first account. A later switch must not copy it onto Google.
+    if (!pendingSave) return;
+    if (user && (previous == null || previous === next)) { const p = pendingSave; pendingSave = null; writeProgress(user, p); }
+    else if (previous && next !== previous) pendingSave = null;
   });
+  if (typeof self.addEventListener === "function") self.addEventListener("online", () => flushStories());
   // Resolves once the cached user (if any) is restored, so a returning player keeps their anonymous uid.
   ready = auth.authStateReady();
-  return ready.then(() => null);
+  // A score saved offline in an earlier visit merges now that the page is open. Not awaited: offline, a transaction can
+  // take a long time to give up, and sign-in (so the whole game's Firebase start) must not wait for it.
+  return ready.then(() => { flushStories().catch(() => {}); return null; });
+}
+
+/** This machine or the local network (HypaConfig.IsLocalHost): the only pages that may use an App Check debug token. */
+function isLocalPage() {
+  const h = location.hostname;
+  if (h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h.endsWith(".local")) return true;
+  const m = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(h);
+  if (!m) return false;
+  const a = +m[1], b = +m[2];
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
 
 async function signIn() {
   await ready;
-  if (auth.currentUser) return auth.currentUser.uid;
+  const current = auth.currentUser;
+  if (!current) return (await signInAnonymous()).uid;
+  if (usingEmulators && current.isAnonymous) await tokenFor(current);
+  return auth.currentUser.uid;
+}
+
+async function signInAnonymous() {
   signingIn ??= signInAnonymously(auth).finally(() => { signingIn = null; });
-  return (await signingIn).user.uid;
+  return (await signingIn).user;
 }
 
 async function user() {
@@ -96,30 +140,46 @@ async function user() {
 }
 
 async function idToken() {
-  const current = await user();
+  await ready;
+  return tokenFor(auth.currentUser ?? await signInAnonymous());
+}
+
+async function tokenFor(current) {
   try {
     return await current.getIdToken();
   } catch (e) {
     if (!usingEmulators || !current.isAnonymous || !invalidEmulatorSession.has(e.code)) throw e;
     recoveringAuth ??= (async () => {
       if (auth.currentUser?.uid === current.uid) await signOut(auth);
-      return (await user()).getIdToken();
+      return (auth.currentUser ?? await signInAnonymous()).getIdToken();
     })().finally(() => { recoveringAuth = null; });
     return recoveringAuth;
   }
 }
 
+// Sign in to sync (G08): links this device's anonymous account to Google or Apple, so its progress stays. When that account
+// already has a player (signed in on another device first), this device switches to it, so both share one save; what this
+// anonymous account saved stays on this device only. Returns "linked" or "switched".
 async function link({ provider }) {
   const u = await user();
   const p = provider === "google.com" ? new GoogleAuthProvider() : new OAuthProvider(provider);
   try {
     await linkWithPopup(u, p);
+    return "linked";
   } catch (e) {
-    // Linking must never swap the player for another account and lose this one's progress.
-    if (e.code === "auth/credential-already-in-use") throw new BridgeError("already_linked", "That account already belongs to another player.");
-    throw e;
+    if (e.code !== "auth/credential-already-in-use") throw e;
+    const credential = provider === "google.com" ? GoogleAuthProvider.credentialFromError(e) : OAuthProvider.credentialFromError(e);
+    if (!credential) throw e;
+    await signInWithCredential(auth, credential);
+    return "switched";
   }
-  return null;
+}
+
+/** Who is signed in: { anonymous, email }, or null before sign-in. */
+async function account() {
+  await ready;
+  const u = auth.currentUser;
+  return u ? { anonymous: u.isAnonymous, email: u.email || "" } : null;
 }
 
 async function appCheckToken() {
@@ -167,9 +227,13 @@ function see(updatedAt) {
 
 async function saveProgress(p) {
   see(p.updatedAt);
+  const at = auth.currentUser ? auth.currentUser.uid : null;
   await ready;
-  if (auth.currentUser) { writeProgress(auth.currentUser, p); return null; }
-  // Not signed in yet (first launch, maybe offline): keep the newest save and write it once sign-in succeeds.
+  const u = auth.currentUser;
+  // The account changed while this save was waiting: it belongs to the previous one, so it is not written.
+  if (at !== null && (!u || u.uid !== at)) return null;
+  if (u) { writeProgress(u, p); return null; }
+  // Not signed in yet (first launch, maybe offline): keep the newest save and write it once the first sign-in succeeds.
   pendingSave = p;
   signIn().catch(() => {});
   return null;
@@ -187,6 +251,9 @@ async function loadProfile() {
 
 async function saveProfile(p) {
   const u = await user();
+  // Sign in to sync can switch accounts while this write was waiting. The character it carries belongs to the previous
+  // account, so it must not replace the one now signed in.
+  if (!auth.currentUser || auth.currentUser.uid !== u.uid) return null;
   setDoc(profileRef(u), p).catch((e) => console.warn("Hypa: profile not saved (" + e.code + ")."));
   return null;
 }
@@ -448,16 +515,134 @@ async function liveHold({ on }) {
 // The room node is not readable as a whole, so each child is listened to on its own. Presence: onDisconnect sets
 // players/{uid}/online to false (never removes anything, so handover still works) and is set again on every reconnect.
 // Handover and turn-taking are decided in C# (RoomHandover, CircleSession); this side only reads and writes.
+//
+// Who the room sees (roomIdentity): the signed-in user, when their ID token can be fetched and the database accepts it. When it
+// can't (no sign-in at all, an expired or revoked session, a deleted or disabled account, a token that never comes or that the
+// database refuses), the circle must still be made, so the room falls back to a circle identity: an anonymous user of a second
+// Firebase app, one per account ("hypa-circle-{account uid}", or "hypa-circle" with no sign-in), kept by this browser so it
+// comes back the same each time. The player's own sign-in, progress and profile are never touched.
+// Tracing it back: the circle identity writes circleLinks/{its uid} = { account, accountType, reason, platform, at }, which only
+// the server can read, and create and join return the identity to C# (IRoomSync.Identity).
 
-let room = null; // { code, uid, me, unsubs, answersSeen, primed }
+let room = null; // { code, uid, db, me, unsubs, answersSeen, primed }
+const circles = new Map(); // app name -> { auth, db }
+let tokenMs = 10000, writeMs = 12000, handoverWaitMs = 5000;
+const ROOM_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"; // RoomCode.Alphabet
 
 function database() {
   if (!rtdb) throw new BridgeError("not_configured", "No Realtime Database URL in the web config.");
   return rtdb;
 }
 
-const roomRef = (path) => ref(database(), "rooms/" + room.code + (path ? "/" + path : ""));
+const roomRef = (path) => ref(room.db, "rooms/" + room.code + (path ? "/" + path : ""));
 const denied = (e) => e && (e.code === "PERMISSION_DENIED" || String(e.message || "").toLowerCase().includes("permission"));
+const why = (e) => (e && (e.code || e.name)) || "unknown";
+const timedOut = (e) => e instanceof BridgeError && e.code === "timeout";
+
+/** Rejects with a "timeout" BridgeError after ms. Realtime Database writes with a token it can't use wait forever otherwise. */
+function withTimeout(promise, ms, what) {
+  let timer;
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new BridgeError("timeout", what + " took too long.")), ms); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+function newRoomCode() {
+  const out = [];
+  const byte = new Uint8Array(1);
+  while (out.length < 5) {
+    crypto.getRandomValues(byte);
+    if (byte[0] < 240) out.push(ROOM_ALPHABET[byte[0] % ROOM_ALPHABET.length]); // 240 = 12 x 20: every letter equally likely
+  }
+  return out.join("");
+}
+
+/** The circle app for an account (or for "no sign-in"), made the first time it is needed. */
+function circleApp(account) {
+  const name = "hypa-circle" + (account ? "-" + account : "");
+  if (circles.has(name)) return circles.get(name);
+  database();
+  const app = initializeApp(firebaseConfig, name);
+  if (!usingEmulators && appCheckSiteKey) {
+    initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey), isTokenAutoRefreshEnabled: true });
+  }
+  const a = getAuth(app);
+  const d = getDatabase(app);
+  if (usingEmulators) {
+    connectAuthEmulator(a, "http://" + location.hostname + ":9099", { disableWarnings: true });
+    connectDatabaseEmulator(d, location.hostname, 9000);
+  }
+  onValue(ref(d, ".info/connected"), (s) => { if (s.val() === true && room && room.db === d) rejoinPresence(); });
+  const c = { name, auth: a, db: d };
+  circles.set(name, c);
+  return c;
+}
+
+const accountTypeOf = (u) => (u.isAnonymous ? "anonymous" : "linked");
+
+/** The signed-in user as far as can be told: { own } if their token works, else what the fallback should record. */
+async function mainIdentity() {
+  const db = database();
+  let u = null;
+  try { u = await withTimeout(user(), tokenMs, "Signing in"); }
+  catch (e) {
+    u = auth && auth.currentUser; // a session that exists but could not be confirmed
+    console.warn("Hypa: sign-in for the circle failed (" + why(e) + ").");
+    if (!u) return { own: null, account: null, accountType: "none", reason: "no_sign_in" };
+  }
+  const account = u.uid, accountType = accountTypeOf(u);
+  try {
+    await withTimeout(u.getIdToken(), tokenMs, "Fetching the sign-in token");
+    return { own: { uid: u.uid, db, fallback: false, account, accountType, reason: null }, account, accountType };
+  } catch (e) {
+    console.warn("Hypa: the signed-in user's token can't be used for the circle (" + why(e) + ").");
+    return { own: null, account, accountType, reason: timedOut(e) ? "token_timeout" : "token_failed" };
+  }
+}
+
+/** The account's circle identity, signed in again if its saved session is gone. */
+async function circleIdentity(account, accountType, reason) {
+  const c = circleApp(account);
+  await c.auth.authStateReady();
+  let u = c.auth.currentUser;
+  if (u) {
+    try { await withTimeout(u.getIdToken(), tokenMs, "Fetching the circle token"); }
+    catch (e) { console.warn("Hypa: the saved circle sign-in is no longer valid (" + why(e) + "); signing in again."); await signOut(c.auth).catch(() => {}); u = null; }
+  }
+  if (!u) u = (await withTimeout(signInAnonymously(c.auth), tokenMs, "Signing in to the circle")).user;
+  return { uid: u.uid, db: c.db, fallback: true, account: account || null, accountType: account ? accountType : "none", reason };
+}
+
+/** circleLinks/{circle uid}: who this circle identity stands for, for the server. Never blocks the circle. */
+async function recordLink(id, platform) {
+  const link = { accountType: id.accountType, reason: id.reason, platform: platform || "web", at: serverTimestamp() };
+  if (id.account) link.account = id.account;
+  try { await withTimeout(set(ref(id.db, "circleLinks/" + id.uid), link), writeMs, "Recording the circle link"); }
+  catch (e) { console.warn("Hypa: the circle link was not recorded (" + why(e) + ")."); }
+}
+
+/** What C# gets back (IRoomSync.Identity): uids and why, never a token. */
+const identityOut = (id) => ({ uid: id.uid, account: id.account, accountType: id.accountType, fallback: id.fallback, reason: id.reason });
+
+/**
+ * Runs a room step as the signed-in user; if their token can't be used, or the database refuses them or never answers, runs
+ * it again as the account's circle identity. step(id, retry) gets the identity and whether this is the second try.
+ */
+async function roomIdentity(step, platform) {
+  const main = await mainIdentity();
+  let reason = main.reason;
+  if (main.own) {
+    try { return await step(main.own, false); }
+    catch (e) {
+      if (!(e instanceof BridgeError) || (e.code !== "denied" && e.code !== "timeout")) throw e;
+      reason = e.code === "denied" ? "refused" : "write_timeout";
+      console.warn("Hypa: the circle did not accept the signed-in user (" + e.code + ").");
+    }
+  }
+  const id = await circleIdentity(main.account, main.accountType, reason);
+  console.warn("Hypa: the circle uses its own identity " + id.uid + " for " + (id.account || "no account") + " (" + id.accountType + ", " + reason + ").");
+  await recordLink(id, platform);
+  return step(id, main.own !== null);
+}
 
 function playerEntry(me) {
   return { name: String(me.name || "").slice(0, 24), platform: me.platform || "web", seat: me.seat, online: true, handUp: !!me.handUp };
@@ -481,6 +666,8 @@ function listen() {
   }));
   on("host", (v) => { if (v === null) closeRoom(); else sendEvent("roomHost", v); });
   on("state", (v) => { if (v !== null) sendEvent("roomState", v); });
+  on("storyId", (v) => { if (v !== null) sendEvent("roomStory", v); });
+  on("language", (v) => { if (v !== null) sendEvent("roomLanguage", v); });
   on("clock", (v) => { if (v !== null) sendEvent("roomClock", v); });
   on("players", (v) => sendEvent("roomPlayers", v || {}));
   on("poses", (v) => sendEvent("roomPoses", v || {}));
@@ -511,49 +698,88 @@ function closeRoom() {
   sendEvent("roomClosed", null);
 }
 
-async function roomCreate({ code, storyId, language, me }) {
-  const u = await user();
-  if (room) throw new BridgeError("bad_request", "Already in a room.");
-  const r = ref(database(), "rooms/" + code);
+async function createAs(id, code, storyId, language, me) {
+  const r = ref(id.db, "rooms/" + code);
   try {
-    await set(r, { host: u.uid, storyId: storyId || "", language: language || "", state: "lobby", createdAt: serverTimestamp() });
+    await withTimeout(set(r, { host: id.uid, storyId: storyId || "", language: language || "", state: "lobby", createdAt: serverTimestamp() }), writeMs, "Creating the room");
   } catch (e) {
-    if (denied(e)) throw new BridgeError("taken", "That room code is taken.");
+    if (timedOut(e)) { remove(r).catch(() => {}); throw e; } // the write stays queued: undo it if it lands
+    if (!denied(e)) throw e;
+    // Refused: either a room with this code exists (the rules allow a create only where there is none), or the database
+    // does not accept this user. Only an existing host tells the two apart.
+    let host = null;
+    try { host = (await withTimeout(get(ref(id.db, "rooms/" + code + "/host")), writeMs, "Reading the room")).val(); } catch { /* refused too */ }
+    if (host !== null) throw new BridgeError("taken", "That room code is taken.");
+    throw new BridgeError("denied", "The Realtime Database refused this user.");
+  }
+  room = { code, uid: id.uid, db: id.db, me: { ...me, seat: 0 }, unsubs: [], primed: false, answersSeen: -1, nextAnswer: 0 };
+  try {
+    await withTimeout(seat(room.me), writeMs, "Taking a seat");
+  } catch (e) {
+    room = null;
+    remove(r).catch(() => {});
     throw e;
   }
-  room = { code, uid: u.uid, me: { ...me, seat: 0 }, unsubs: [], primed: false, answersSeen: -1, nextAnswer: 0 };
-  await seat(room.me);
   listen();
-  return { host: u.uid, storyId, language, state: "lobby", createdAt: Date.now() };
+  return { code, uid: id.uid, identity: identityOut(id), host: id.uid, storyId, language, state: "lobby", createdAt: Date.now() };
 }
 
-async function roomJoin({ code, me, maxPlayers, serverNow }) {
-  const u = await user();
+async function roomCreate({ code, storyId, language, me }) {
   if (room) throw new BridgeError("bad_request", "Already in a room.");
+  // A second try (as the circle identity) takes a fresh code: the first write may still land later.
+  return roomIdentity((id, retry) => createAs(id, retry ? newRoomCode() : code, storyId, language, me), me && me.platform);
+}
+
+async function joinAs(id, code, me, maxPlayers, serverNow) {
   const base = "rooms/" + code;
-  const read = async (path) => (await get(ref(database(), base + "/" + path))).val();
+  const read = async (path) => (await withTimeout(get(ref(id.db, base + "/" + path)), writeMs, "Reading the room")).val();
   let host;
-  try { host = await read("host"); } catch (e) { if (denied(e)) throw new BridgeError("not_found", "No room " + code + "."); throw e; }
+  // host is readable by anyone signed in, so a refusal means the database did not accept this user
+  try { host = await read("host"); } catch (e) { if (denied(e)) throw new BridgeError("denied", "The Realtime Database refused this user."); throw e; }
   if (host === null) throw new BridgeError("not_found", "No room " + code + ".");
   const createdAt = (await read("createdAt")) || 0;
   if (serverNow - createdAt > 2 * 60 * 60 * 1000) throw new BridgeError("expired", "Room " + code + " has expired.");
   const players = (await read("players")) || {};
-  let seatNo = players[u.uid] ? players[u.uid].seat : -1;
+  host = await awaitHandover(read, host, id.uid, players);
+  let seatNo = players[id.uid] ? players[id.uid].seat : -1;
   for (let s = 0; seatNo < 0 && s < maxPlayers; s++) if (!Object.values(players).some((p) => p && p.seat === s)) seatNo = s;
   if (seatNo < 0) throw new BridgeError("full", "Room " + code + " is full.");
-  room = { code, uid: u.uid, me: { ...me, seat: seatNo }, unsubs: [], primed: false, answersSeen: -1, nextAnswer: 0 };
+  room = { code, uid: id.uid, db: id.db, me: { ...me, seat: seatNo }, unsubs: [], primed: false, answersSeen: -1, nextAnswer: 0 };
   try {
-    await seat(room.me);
+    await withTimeout(seat(room.me), writeMs, "Taking a seat");
     // two players may have taken the same seat at once: the lower uid keeps it
     const after = (await read("players")) || {};
-    if (Object.entries(after).some(([id, p]) => id !== u.uid && p && p.seat === seatNo && id < u.uid)) throw new BridgeError("full", "Room " + code + " is full.");
+    if (Object.entries(after).some(([uid, p]) => uid !== id.uid && p && p.seat === seatNo && uid < id.uid)) throw new BridgeError("full", "Room " + code + " is full.");
   } catch (e) {
-    await remove(roomRef("players/" + u.uid)).catch(() => {});
+    await remove(roomRef("players/" + id.uid)).catch(() => {});
     room = null;
     throw e;
   }
   listen();
-  return { info: { host, storyId: await read("storyId"), language: await read("language"), state: await read("state"), createdAt }, seat: seatNo };
+  return { uid: id.uid, identity: identityOut(id), info: { host, storyId: await read("storyId"), language: await read("language"), state: await read("state"), createdAt }, seat: seatNo };
+}
+
+/**
+ * Coming back to a room you left as its host while a friend stayed: they take the room as soon as they see you gone, so give
+ * them a moment (handoverWaitMs) and come back as a guest. Seating yourself first would make you the host again and pull the
+ * story back to wherever your device is. If they never take it (their client is slow or away), carry on as the host.
+ */
+async function awaitHandover(read, host, uid, players) {
+  const othersHere = Object.entries(players).some(([id, p]) => id !== uid && p && p.online);
+  if (host !== uid || players[uid] || !othersHere) return host;
+  const until = Date.now() + handoverWaitMs;
+  while (host === uid && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(250, Math.max(1, until - Date.now()))));
+    host = await read("host");
+    if (host === null) throw new BridgeError("not_found", "The room has closed.");
+  }
+  if (host === uid) console.warn("Hypa: nobody took the room you left; you are its host again.");
+  return host;
+}
+
+async function roomJoin({ code, me, maxPlayers, serverNow }) {
+  if (room) throw new BridgeError("bad_request", "Already in a room.");
+  return roomIdentity((id) => joinAs(id, code, me, maxPlayers, serverNow), me && me.platform);
 }
 
 async function roomLeave({ closeRoom: close }) {
@@ -561,20 +787,193 @@ async function roomLeave({ closeRoom: close }) {
   const r = room;
   stopListening();
   room = null;
-  await onDisconnect(ref(database(), "rooms/" + r.code + "/players/" + r.uid + "/online")).cancel().catch(() => {});
+  await onDisconnect(ref(r.db, "rooms/" + r.code + "/players/" + r.uid + "/online")).cancel().catch(() => {});
   const path = "rooms/" + r.code + (close ? "" : "/players/" + r.uid);
-  await remove(ref(database(), path)).catch((e) => console.warn("Hypa: leaving the room was not recorded (" + (e.code || e.name) + ")."));
+  await remove(ref(r.db, path)).catch((e) => console.warn("Hypa: leaving the room was not recorded (" + (e.code || e.name) + ")."));
   return null;
 }
 
 function inRoom() { if (!room) throw new BridgeError("not_in_room", "Not in a room."); }
 
 async function roomSetState({ state }) { inRoom(); await set(roomRef("state"), state); return null; }
+async function roomSetStory({ storyId, language }) {
+  inRoom();
+  await set(roomRef("storyId"), String(storyId || "").slice(0, 64));
+  await set(roomRef("language"), String(language || "").slice(0, 16));
+  return null;
+}
 async function roomSetClock({ clock }) {
   inRoom();
   await set(roomRef("clock"), { lineIndex: Math.max(0, clock.lineIndex | 0), startedAtServerMs: clock.startedAtServerMs, paused: !!clock.paused });
   return null;
 }
+// Story results and saved words (G08): users/{uid}/stories/{storyId} and users/{uid}/words/{wordId}. Reads fall back to the
+// local cache offline. A story result is merged in a transaction, so two saves keep the higher score. Offline, the result
+// is kept in localStorage and that merge runs once the connection is back, including after a reload. Writing the cache
+// now would replace another device's higher score.
+async function readDoc(ref) {
+  try { return await getDoc(ref); } catch { return await getDocFromCache(ref).catch(() => null); }
+}
+
+async function getStory({ storyId }) {
+  const uid = (await user()).uid;
+  const snap = await readDoc(doc(db, "users", uid, "stories", storyId));
+  // A result still waiting to be sent (offline, or sending now) counts too, so a read never goes back on it.
+  loadPending();
+  return mergeStory(snap && snap.exists() ? snap.data() : null, pendingStory(uid, storyId));
+}
+
+// Same rules as StoryResult.Merge: a later write must not wipe a higher score or a finished story.
+function mergeStory(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const newer = (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a;
+  const merged = {
+    storyId: a.storyId || b.storyId,
+    finished: !!(a.finished || b.finished),
+    bestGameScore: Math.max(a.bestGameScore | 0, b.bestGameScore | 0),
+    gamePlays: Math.max(a.gamePlays | 0, b.gamePlays | 0),
+    updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0),
+  };
+  if (newer.lastLineId) merged.lastLineId = newer.lastLineId;
+  return merged;
+}
+
+// Each pending save has an immutable, unique storage entry. Tabs may send the same entry (the server merge is
+// idempotent), but acknowledge only that entry: they never replace or clear another tab's queue.
+const PENDING_KEY = "hypa.stories.pending"; // the old whole-queue format, migrated below
+const PENDING_PREFIX = PENDING_KEY + ".";
+const pendingStories = new Map(); // storage key -> { uid, result }
+
+function storyStore() {
+  try {
+    const store = globalThis.localStorage;
+    if (store && typeof store.getItem === "function") return store;
+  } catch { /* a private window can refuse storage */ }
+  return null;
+}
+
+function loadPending() {
+  const store = storyStore();
+  if (!store) return;
+  // Preserve saves from the previous format. Deterministic migration keys let two tabs migrate the same queue safely.
+  try {
+    const legacy = JSON.parse(store.getItem(PENDING_KEY) || "null");
+    if (legacy && typeof legacy === "object") {
+      for (const [key, result] of Object.entries(legacy)) {
+        const split = key.indexOf("\n");
+        if (split <= 0 || !result || !result.storyId) continue;
+        const id = PENDING_PREFIX + "legacy." + encodeURIComponent(key);
+        if (!store.getItem(id)) store.setItem(id, JSON.stringify({ uid: key.slice(0, split), result }));
+      }
+      store.removeItem(PENDING_KEY); // only after all entries have been persisted
+    }
+  } catch { /* leave an unreadable or unwritable legacy queue intact */ }
+  // Read again on each flush/read, since another tab may have queued a result since this page opened.
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const id = store.key(i);
+      if (!id || !id.startsWith(PENDING_PREFIX)) continue;
+      try {
+        const entry = JSON.parse(store.getItem(id));
+        if (entry && typeof entry.uid === "string" && entry.uid && entry.result && entry.result.storyId) pendingStories.set(id, entry);
+      } catch { /* one malformed entry must not hide the other saves */ }
+    }
+  } catch { /* storage can become unavailable after opening the page */ }
+}
+
+function pendingStory(uid, storyId) {
+  let result = null;
+  for (const entry of pendingStories.values()) {
+    if (entry.uid === uid && entry.result.storyId === storyId) result = mergeStory(result, entry.result);
+  }
+  return result;
+}
+
+function queueStory(uid, result) {
+  loadPending();
+  const nonce = globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+  const id = PENDING_PREFIX + nonce;
+  const entry = { uid, result: { ...result } };
+  pendingStories.set(id, entry);
+  try { storyStore()?.setItem(id, JSON.stringify(entry)); }
+  catch { /* storage full: the in-memory queue still retries this visit */ }
+  if (flushing) flushAgain = true;
+}
+
+function acknowledgeStory(id) {
+  pendingStories.delete(id);
+  try { storyStore()?.removeItem(id); }
+  catch { /* a later visit can resend this immutable entry safely */ }
+}
+
+let flushing = null;
+let flushAgain = false;
+
+async function sendPending() {
+  await ready;
+  const uid = auth.currentUser?.uid;
+  if (!uid) return true;
+  for (const [id, entry] of [...pendingStories]) {
+    if (entry.uid !== uid) continue; // keep another account's saves until that account signs in again
+    const story = doc(db, "users", uid, "stories", entry.result.storyId);
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(story);
+        tx.set(story, mergeStory(snap.exists() ? snap.data() : null, entry.result));
+      });
+      acknowledgeStory(id);
+    } catch (e) {
+      // Drop only a save the server will never accept. A timeout, a busy server, a dead token, or no
+      // code at all can clear up, so those stay queued. An account change keeps the save too.
+      const switched = auth.currentUser?.uid !== uid;
+      if (!switched && (e.code === "permission-denied" || e.code === "invalid-argument" || e.code === "failed-precondition")) {
+        console.warn("Hypa: story result not saved (" + e.code + ").");
+        acknowledgeStory(id);
+        continue;
+      }
+      if (e.code !== "unavailable") console.warn("Hypa: story result not saved (" + (e.code || e.name) + ").");
+      return false;
+    }
+  }
+  return true;
+}
+
+function flushStories() {
+  loadPending();
+  if (flushing) { flushAgain = true; return flushing; }
+  flushing = (async () => {
+    // A result saved while a send is in flight is not in that send. Loop until the queue caught up.
+    // A retryable failure ends the pass, unless a save arrived during it.
+    do {
+      flushAgain = false;
+      if (!await sendPending() && !flushAgain) return;
+    } while (flushAgain && pendingStories.size);
+  })().finally(() => { flushing = null; });
+  return flushing;
+}
+
+async function saveStory(result) {
+  const u = await user();
+  if (!auth.currentUser || auth.currentUser.uid !== u.uid) return null;
+  queueStory(u.uid, result);
+  await flushStories();
+  return null;
+}
+
+async function listWords() {
+  const ref = collection(db, "users", (await user()).uid, "words");
+  let snap;
+  try { snap = await getDocs(ref); } catch { return []; }
+  return snap.docs.map((d) => d.data());
+}
+
+async function saveWord({ id, word }) {
+  const u = await user();
+  setDoc(doc(db, "users", u.uid, "words", id), word).catch((e) => console.warn("Hypa: word not saved (" + e.code + ")."));
+  return null;
+}
+
 async function roomUpdateMe({ me }) {
   inRoom();
   room.me = { ...room.me, name: me.name ?? room.me.name, platform: me.platform ?? room.me.platform, handUp: !!me.handUp };
@@ -597,6 +996,38 @@ async function roomAnswer({ sentence }) {
     try { await set(roomRef("answers/" + n), value); return null; } catch (e) { if (!denied(e) || attempt >= 2) throw e; } // n taken: next one
   }
 }
+/**
+ * Shared spoken lines (IRoomSync.PublishAudioAsync and friends). The audio goes to audio/{key} first, then its details to
+ * audioIndex/{key}, so a listed clip is always there to fetch. Both are write-once in the rules: a refused write because the key
+ * is already there means another device published the same line first, and that clip is the one everyone plays.
+ */
+async function roomAudioPut({ audio }) {
+  inRoom();
+  const meta = { uid: room.uid, lang: audio.lang, mime: audio.mime, model: audio.model || "", voice: audio.voice || "", sampleRate: audio.sampleRate | 0, bytes: audio.bytes | 0, at: serverTimestamp() };
+  for (const [path, value] of [["audio/" + audio.key, { ...meta, data: audio.data }], ["audioIndex/" + audio.key, meta]]) {
+    try { await set(roomRef(path), value); }
+    catch (e) {
+      if (!denied(e)) throw e;
+      let there = null;
+      try { there = (await get(roomRef(path))).val(); } catch { /* refused: not in the room */ }
+      if (there === null) throw audioDenied(); // not "already published": the rules refused this clip
+    }
+  }
+  return null;
+}
+// The database refused shared audio (rules without audio/audioIndex, e.g. not deployed yet): each device then speaks for itself.
+const audioDenied = () => new BridgeError("denied", "The room does not accept shared audio.");
+const audioRead = async (path) => { try { return (await get(roomRef(path))).val(); } catch (e) { if (denied(e)) throw audioDenied(); throw e; } };
+async function roomAudioList() {
+  inRoom();
+  const all = (await audioRead("audioIndex")) || {};
+  return { clips: Object.entries(all).map(([key, v]) => ({ key, ...v })) };
+}
+async function roomAudioGet({ key }) {
+  inRoom();
+  const v = await audioRead("audio/" + key);
+  return v ? { clip: { key, ...v } } : { clip: null };
+}
 async function roomGame({ result }) { inRoom(); await set(roomRef("game/" + room.uid), result); return null; }
 async function roomTakeOver() {
   inRoom();
@@ -605,10 +1036,10 @@ async function roomTakeOver() {
 }
 
 const methods = {
-  init, signIn, link, idToken, appCheckToken,
-  loadProgress, saveProgress, loadProfile, saveProfile, fetchFlags, generate, stream, generateTurn, logRoute,
+  init, signIn, link, account, idToken, appCheckToken,
+  loadProgress, saveProgress, loadProfile, saveProfile, getStory, saveStory, listWords, saveWord, fetchFlags, generate, stream, generateTurn, logRoute,
   liveStart, liveSend, liveTool, liveHold,
-  roomCreate, roomJoin, roomLeave, roomSetState, roomSetClock, roomUpdateMe, roomPose, roomAnswer, roomGame, roomTakeOver,
+  roomCreate, roomJoin, roomLeave, roomSetState, roomSetStory, roomSetClock, roomUpdateMe, roomPose, roomAnswer, roomGame, roomTakeOver, roomAudioPut, roomAudioList, roomAudioGet,
 };
 
 /** Runs a method. ctx: { emit(chunk), event(name, value), signal }. */

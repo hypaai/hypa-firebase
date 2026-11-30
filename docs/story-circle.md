@@ -25,26 +25,55 @@ Without a Realtime Database URL in the config, every platform plays on `FakeRoom
    A starts telling at once.
 2. Player B: **Story Circle** → **Join with a code** → types the 5 letters on the pad → **Join**, or opens the link in Chrome. B's app
    loads the same story in the host's language and starts at the line A is on.
-3. Both hear each line together: the host announces each line 0.5 s ahead in server time and both start at that moment.
+3. Both hear each line together, in one voice: the host asks Hypa for the line once and shares the clip through the room, then announces it
+   0.5 s ahead in server time; both start at that moment, the guest playing the host's clip.
 4. Either raises a hand (Quest) or taps **Ask** (Q / H in the editor). The lower seat wins if both do at once. The storyteller turns to
-   the asker, both stop, the asker's device answers, the other device speaks each sentence as it comes, then "Now, where was I…" and the
-   story carries on together.
+   the asker, both stop, the asker's device answers and shares the speech of each sentence as it makes it, the other device plays those clips,
+   then "Now, where was I…" and the story carries on together. While one player's question is on, the other's Ask button is dimmed; while
+   their answer is being spoken it reads **Skip** and skips the sentence being said on that device.
 5. Leaving: the story's back button. If the host leaves or drops for more than 10 s, the other player takes the room and carries on.
 
 Only the host's pause, previous and next buttons work; the guest follows.
 
+## 0. A local web build on the live project (the default)
+
+A web page served from this Mac or the local network uses the live `hypa-firebase` project, the same database as the phones,
+the Quest and https://hypa-firebase.web.app, so a circle made on any of them can be joined from any other. It needs, once, the
+live web config and the shared App Check debug token in the git-ignored local config, and the Hypa proxy served locally (the live
+proxy refuses local pages):
+
+```sh
+python3 tools/appcheck-debug.py register   # once: the debug token, registered for web, iOS, Android and Quest
+python3 tools/appcheck-debug.py web        # the live web config + token, in hypa_client_config_local.json (git-ignored)
+python3 tools/appcheck-debug.py bake       # the live config of iOS, Android and Quest, built into every local build
+tools/build.sh web
+tools/build.sh ios --device "Joshua iPhone" --team <team id>   # build, sign, install and launch on a connected iPhone
+firebase emulators:start --project hypa-firebase --only functions,firestore,hosting   # the proxy and its quota are local; the app uses live Firebase
+```
+
+Open `http://localhost:5002`. With `bake` done once, every rebuild stays live: a fresh install needs nothing pushed to the device
+(`python3 tools/appcheck-debug.py ios|android|quest` still pushes a file to one device, which wins over the built-in config).
+`appcheck-debug.py web` only fills in what the local config lacks (it restores the reCAPTCHA site key from App Check), and on a
+local page the bridge starts App Check with the debug token even without one. Never deploy or ship a build made with the local
+config or the baked file: it carries the debug token (`HypaBuild` warns when it does).
+
+The game race: when the count reaches zero each player plays their own copy of the story's game, and the other player's figure stands up
+from its log and walks about far off to the side (where that player walks, facing where they face), then sits back when the race ends.
+
 ## 1. Two players on one Mac, no cloud (the emulators)
 
-The web build on localhost uses the Firebase emulators by itself (add `?firebase=live` for the real project).
+Add `?firebase=emulators` to a local page's URL to use the Firebase emulators instead of the live project.
 
 ```sh
 tools/build.sh web                                  # Builds/Web
-npx --prefix firebase/tests firebase emulators:start --only auth,database,firestore,hosting --project demo-hypa
+npx --prefix firebase/tests firebase emulators:start --only auth,database,firestore,functions,hosting --project demo-hypa
 ```
 
-Open `http://localhost:5002` in a normal Chrome window and in an incognito window (two accounts). Create in one, join in the other with
-the code or with `http://localhost:5002/circle/ABCDE`. The emulator UI at `http://localhost:4000` shows `rooms/…` live. Speech and
-answers need the Hypa proxy (`functions/`, see `docs/hypa-proxy.md`); without it lines play silently but stay in step.
+Open `http://localhost:5002/?firebase=emulators` in a normal Chrome window and in an incognito window (two accounts). Create in one,
+join in the other with the code or with `http://localhost:5002/circle/ABCDE?firebase=emulators`. The emulator UI at `http://localhost:4000` shows `rooms/…` live. Speech and
+answers need the Hypa proxy (`functions/`, see `docs/hypa-proxy.md`): a page on this machine or the local network calls the proxy
+on its own origin (Hosting rewrites `/hypa/**` to the Functions emulator, which reads the dev key from `functions/.secret.local`),
+never the live one, which refuses local pages (CORS). Without `functions` lines play silently but stay in step.
 
 ### Real phones on the same Wi-Fi, no cloud
 
@@ -52,13 +81,12 @@ For phones, tablets and the Quest browser on the same Wi-Fi (or hotspot) as the 
 
 ```sh
 HYPA_WEB_LAN=1 tools/build.sh web       # decompression in the page: phones get Brotli only over https
-npx --prefix firebase/tests firebase emulators:start --config firebase.lan.json --only auth,database,firestore,hosting --project demo-hypa
+npx --prefix firebase/tests firebase emulators:start --config firebase.lan.json --only auth,database,firestore,functions,hosting --project demo-hypa
 ipconfig getifaddr en0                  # the Mac's Wi-Fi address, e.g. 172.20.10.6
 ```
 
 `firebase.lan.json` is `firebase.json` with the emulators listening on the network (`0.0.0.0`). On each device open
-`http://<the Mac's address>:5002` in Chrome (the Mac itself can use the same address or localhost). A page on a private address uses
-the emulators by itself, like localhost. The Mac's firewall may ask to allow incoming connections for Java and Node: allow them.
+`http://<the Mac's address>:5002/?firebase=emulators` in Chrome (the Mac itself can use the same address or localhost). The Mac's firewall may ask to allow incoming connections for Java and Node: allow them.
 Limits: microphone questions need https (pick a suggested question instead); speech needs the Functions emulator and a dev
 Hypa key; the Android and Quest apps (not their browsers) can't reach the emulators, they need the real project.
 
@@ -114,5 +142,7 @@ started by the guest, and the guest leaving mid-game (the host still gets a resu
 - The host starts telling as soon as the room is made; a guest who joins later starts at the current line (no waiting room yet).
 - Android and iOS use REST (no Firebase Unity SDK in the project): presence is a 3-second heartbeat, so a dropped player shows as
   away after about 10 s rather than at once, and poses are separate HTTP writes (10 a second at most).
-- Each device speaks lines and answers itself; a slow voice on one device makes that device late for that line, never the other.
+- A line is asked of Hypa once and both devices play that clip. If the clip does not reach a device (the upload failed or the connection is
+  slow), that device waits 8 s (40 s for an answer) and then asks Hypa itself, in the room's voice. Needs the database rules with
+  `audio` and `audioIndex` (`firebase deploy --only database`); without them the room refuses the first clip, both devices notice at once and each speaks the story itself (two voices, but never silent).
 - One story language per room (the host's).

@@ -8,7 +8,7 @@ namespace HypaStories
 {
     public sealed class ProfileCreator : MonoBehaviour
     {
-        public const string EditRoute = "stories.profile";
+        public const string EditRoute = AppRouter.StoryProfile;
         const int PortraitLayer = 29;
         const float RoomDistance = 0.55f, RoomScale = 0.4f;
         const int PhotoSize = 512;
@@ -61,6 +61,8 @@ namespace HypaStories
                 var random = new System.Random();
                 Roll(random);
                 (_draft.username, _draft.displayName) = StoryProfile.FriendlyName(random);
+                // Signing in on this screen can bring the character made on another device (G08): play with that one instead.
+                StoryProfileSync.Updated += ArrivedFromAnotherDevice;
             }
             _oldBackground = _camera.backgroundColor; _oldClear = _camera.clearFlags; _oldMask = _camera.cullingMask;
             _oldAmbient = RenderSettings.ambientLight; _oldAmbientMode = RenderSettings.ambientMode;
@@ -533,6 +535,12 @@ namespace HypaStories
             }
         }
 
-        void OnDestroy() { if (!_closing) { EndInput(); Restore(); } }
+        void ArrivedFromAnotherDevice(StoryProfile profile) { if (profile != null) Close(false); }
+
+        void OnDestroy()
+        {
+            StoryProfileSync.Updated -= ArrivedFromAnotherDevice;
+            if (!_closing) { EndInput(); Restore(); }
+        }
     }
 }

@@ -49,6 +49,16 @@ namespace HypaStories
         void StopAll();
     }
 
+    /// <summary>
+    /// A voice that can play what another player's device is already speaking (a Story Circle: the asker's answer), instead of
+    /// asking for it again, so both players hear one voice. <see cref="StoryVoice"/> does; a fake voice need not.
+    /// </summary>
+    public interface ISharedSpeech
+    {
+        /// <summary>Like <see cref="IStorySpeech.PrepareAsync"/>, for a line another device is making: waits for their clip. Never throws but for cancellation.</summary>
+        Task<SpeechLine> PrepareSharedAsync(string text, StoryLanguage language, CancellationToken ct);
+    }
+
     public interface IAskView
     {
         void SetState(AskState state, string text);

@@ -55,6 +55,17 @@ namespace HypaCore.Hybrid
     {
         /// <summary>The room this client is in, or null.</summary>
         string Code { get; }
+        /// <summary>
+        /// The uid this client has in the room, once it has created or joined one (null before). Normally the signed-in user's; when
+        /// that user's token can't be used (expired, revoked, refused), the implementation falls back to a separate anonymous circle
+        /// identity on this device, so a circle can still be made. Compare players and the host against this, not the auth uid.
+        /// </summary>
+        string Uid { get; }
+        /// <summary>
+        /// Who this client is in the room and which account that stands for (null before a create or join). When it is a circle
+        /// identity, the implementation has also recorded the link in <c>circleLinks/{uid}</c> for the server.
+        /// </summary>
+        RoomIdentity Identity { get; }
         /// <summary>True when this client is the room's host: it created the room, or took it over when the host went.</summary>
         bool IsHost { get; }
         /// <summary>
@@ -75,6 +86,8 @@ namespace HypaCore.Hybrid
 
         /// <summary>Host only: "lobby", "story" or "game" (<see cref="RoomStates"/>).</summary>
         Task SetStateAsync(string state);
+        /// <summary>Host only: the story (and its language) the circle tells next, when the host picks another from the list.</summary>
+        Task SetStoryAsync(string storyId, string language);
         /// <summary>Host only: where the story is, so both players hear the same line at the same time.</summary>
         Task SetClockAsync(RoomClock clock);
         /// <summary>Updates your own entry (e.g. a raised hand). Presence (<c>online</c>) is kept by the implementation.</summary>
@@ -91,6 +104,17 @@ namespace HypaCore.Hybrid
         Task SendAnswerAsync(RoomAnswer sentence);
         /// <summary>Records your game result.</summary>
         Task SubmitGameAsync(GameResult result);
+        /// <summary>
+        /// Shares a spoken line with the room (<see cref="RoomAudio"/>) so the other players play the same clip instead of asking for
+        /// speech themselves. Any player in the room may publish. A key that is already there is kept, and the call completes without
+        /// changing it (the first clip wins). Throws <see cref="RoomException"/> NotInRoom, or AudioTooLarge for a clip the room would
+        /// refuse; the sender (<see cref="RoomAudio.uid"/>) and time are set by the implementation.
+        /// </summary>
+        Task PublishAudioAsync(RoomAudio audio);
+        /// <summary>The clips the room has, by key, with their details and no audio (<see cref="RoomAudio.data"/> is null).</summary>
+        Task<IReadOnlyDictionary<string, RoomAudio>> ListAudioAsync();
+        /// <summary>One clip with its audio, or null if the room has none under that key (yet).</summary>
+        Task<RoomAudio> GetAudioAsync(string key);
 
         event Action<RoomInfo> RoomChanged;
         event Action<RoomClock> ClockChanged;

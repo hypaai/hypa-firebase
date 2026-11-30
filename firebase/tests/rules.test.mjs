@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import { doc, getDoc, setDoc } from "firebase/firestore";
-import { get, ref, set } from "firebase/database";
+import { get, ref, serverTimestamp, set } from "firebase/database";
 
 const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
 
@@ -300,6 +300,57 @@ describe("database.rules.json", () => {
       await assertFails(set(ref(bob, `rooms/${code}/answers/12345`), answer("bob", 1)));
       await assertFails(set(ref(alice, `rooms/${code}/answers/1`), answer("alice", 1))); // alice's hand is down
     });
+
+    const KEY = "0123456789abcdef0123";
+    const clip = (uid, over = {}) => ({ uid, lang: "yo", mime: "audio/wav", model: "hypaai/voice", voice: "Ada", sampleRate: 24000, bytes: 4, at: serverTimestamp(), data: "AAAA", ...over });
+    const meta = (uid, over = {}) => { const { data, ...rest } = clip(uid, over); return rest; };
+
+    it("lets a player share a spoken line once, and the other player read it", async () => {
+      const { alice, bob } = await twoPlayers();
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audio/${KEY}`), clip("alice")));
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), meta("alice")));
+      await assertSucceeds(get(ref(bob, `rooms/${code}/audio/${KEY}`)));
+      await assertSucceeds(get(ref(bob, `rooms/${code}/audioIndex`)));
+      await assertSucceeds(get(ref(alice, `rooms/${code}/audioIndex`)));
+      const eve = env.authenticatedContext("eve").database();
+      await assertFails(get(ref(eve, `rooms/${code}/audio/${KEY}`)));
+      await assertFails(get(ref(eve, `rooms/${code}/audioIndex`)));
+      await assertFails(set(ref(eve, `rooms/${code}/audio/abcdefabcdefabcdefab`), clip("eve")));
+    });
+
+    it("keeps a shared clip: the first one stays, nobody rewrites or deletes it", async () => {
+      const { alice, bob } = await twoPlayers();
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audio/${KEY}`), clip("alice")));
+      await assertFails(set(ref(bob, `rooms/${code}/audio/${KEY}`), clip("bob", { data: "BBBB" })));
+      await assertFails(set(ref(alice, `rooms/${code}/audio/${KEY}`), clip("alice", { data: "BBBB" })));
+      await assertFails(set(ref(alice, `rooms/${code}/audio/${KEY}`), null));
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), meta("alice")));
+      await assertFails(set(ref(bob, `rooms/${code}/audioIndex/${KEY}`), meta("bob")));
+      await assertFails(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), null));
+    });
+
+    it("checks a shared clip's shape, and that it is in the sender's own name", async () => {
+      const { alice, bob } = await twoPlayers();
+      const at = (key) => ref(bob, `rooms/${code}/audio/${key}`);
+      await assertFails(set(at(KEY), clip("alice"))); // not in someone else's name
+      await assertFails(set(at("not-a-key"), clip("bob")));
+      await assertFails(set(at(KEY.toUpperCase()), clip("bob")));
+      await assertFails(set(at(KEY), clip("bob", { data: "" })));
+      await assertFails(set(at(KEY), clip("bob", { data: "x".repeat(10000001) })));
+      await assertFails(set(at(KEY), clip("bob", { mime: "" })));
+      await assertFails(set(at(KEY), clip("bob", { bytes: 0 })));
+      await assertFails(set(at(KEY), clip("bob", { at: 5 }))); // server time only
+      await assertFails(set(at(KEY), clip("bob", { secret: 1 })));
+      await assertSucceeds(set(at(KEY), clip("bob", { data: "x".repeat(10000000) })));
+    });
+
+    it("lists a clip only once its audio is there", async () => {
+      const { alice } = await twoPlayers();
+      await assertFails(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), meta("alice")));
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audio/${KEY}`), clip("alice")));
+      await assertFails(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), { ...meta("alice"), data: "AAAA" }));
+      await assertSucceeds(set(ref(alice, `rooms/${code}/audioIndex/${KEY}`), meta("alice")));
+    });
   });
 
   it("does not let anyone join a room that does not exist", async () => {
@@ -311,5 +362,76 @@ describe("database.rules.json", () => {
     const alice = env.authenticatedContext("alice").database();
     await assertFails(set(ref(alice, "users/alice"), { x: 1 }));
     await assertFails(get(ref(alice, "users/alice")));
+  });
+});
+
+describe("database.rules.json: circle links", () => {
+  // circleLinks/{circle uid}: a circle identity (a room's fallback when the player's token fails) says which account it
+  // stands for, so the server can trace a room's player back to them. Only the server reads it.
+  const link = (extra = {}) => ({ account: "player", accountType: "anonymous", reason: "token_failed", platform: "web", at: serverTimestamp(), ...extra });
+  const db = (uid) => env.authenticatedContext(uid).database();
+
+  it("lets a circle identity record its own link, for any reason and account type", async () => {
+    await assertSucceeds(set(ref(db("circle1"), "circleLinks/circle1"), link()));
+    for (const reason of ["no_sign_in", "token_failed", "token_timeout", "refused", "write_timeout"]) {
+      const l = reason === "no_sign_in" ? { ...link({ reason, accountType: "none" }) } : link({ reason });
+      if (reason === "no_sign_in") delete l.account;
+      await assertSucceeds(set(ref(db("circle1"), "circleLinks/circle1"), l));
+    }
+    for (const accountType of ["anonymous", "linked", "unknown"]) await assertSucceeds(set(ref(db("circle1"), "circleLinks/circle1"), link({ accountType })));
+    for (const platform of ["quest", "android", "ios", "web", "editor"]) await assertSucceeds(set(ref(db("circle1"), "circleLinks/circle1"), link({ platform })));
+  });
+
+  it("keeps everyone else out: other users, the signed-out, and every client read", async () => {
+    await assertSucceeds(set(ref(db("circle1"), "circleLinks/circle1"), link()));
+    await assertFails(set(ref(db("circle2"), "circleLinks/circle1"), link()));
+    await assertFails(set(ref(env.unauthenticatedContext().database(), "circleLinks/circle1"), link()));
+    await assertFails(get(ref(db("circle1"), "circleLinks/circle1")), "not even its own: only the server reads links");
+    await assertFails(get(ref(db("player"), "circleLinks/circle1")), "the account cannot read it either");
+    await assertFails(get(ref(db("circle1"), "circleLinks")));
+  });
+
+  it("ties 'none' to having no account, and an account to every other type", async () => {
+    const noAccount = link({ accountType: "none", reason: "no_sign_in" });
+    delete noAccount.account;
+    await assertSucceeds(set(ref(db("c"), "circleLinks/c"), noAccount));
+    await assertFails(set(ref(db("c"), "circleLinks/c"), link({ accountType: "none" })), "'none' with an account");
+    const anonymousWithout = link();
+    delete anonymousWithout.account;
+    await assertFails(set(ref(db("c"), "circleLinks/c"), anonymousWithout), "a type without the account it describes");
+  });
+
+  it("checks every field", async () => {
+    const w = (l) => set(ref(db("c"), "circleLinks/c"), l);
+    await assertFails(w(link({ accountType: "admin" })));
+    await assertFails(w(link({ reason: "bored" })));
+    await assertFails(w(link({ platform: "toaster" })));
+    await assertFails(w(link({ account: "" })));
+    await assertFails(w(link({ account: "x".repeat(129) })));
+    await assertSucceeds(w(link({ account: "x".repeat(128) })));
+    await assertFails(w(link({ account: 42 })));
+    await assertFails(w(link({ account: "c" })), "a circle identity cannot claim to be its own account");
+    await assertFails(w(link({ at: 1 })), "only the server's time");
+    await assertFails(w(link({ token: "secret" })), "nothing beyond the contract, never a token");
+    const missing = link();
+    delete missing.reason;
+    await assertFails(w(missing));
+    const noTime = link();
+    delete noTime.at;
+    await assertFails(w(noTime));
+  });
+
+  it("lets a circle identity remove its own link, and no one else's", async () => {
+    await assertSucceeds(set(ref(db("c"), "circleLinks/c"), link()));
+    await assertFails(set(ref(db("d"), "circleLinks/c"), null));
+    await assertSucceeds(set(ref(db("c"), "circleLinks/c"), null));
+  });
+
+  it("lets a circle identity host and play like anyone signed in (the room rules are unchanged)", async () => {
+    const c = db("circle1");
+    await assertSucceeds(set(ref(c, "circleLinks/circle1"), link()));
+    await assertSucceeds(set(ref(c, "rooms/BCDFG"), { host: "circle1", storyId: "s1", language: "yo", state: "lobby", createdAt: 1 }));
+    await assertSucceeds(set(ref(c, "rooms/BCDFG/players/circle1"), { name: "Ada", platform: "web", seat: 0, online: true }));
+    await assertFails(set(ref(c, "rooms/BCDFG/players/player"), { name: "Ada", platform: "web", seat: 1, online: true }), "it cannot act as the account it stands for");
   });
 });

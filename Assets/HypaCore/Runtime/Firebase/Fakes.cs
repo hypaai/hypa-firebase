@@ -74,6 +74,7 @@ namespace HypaCore.Hybrid
             public RoomInfo Info;
             public RoomClock Clock;
             public int Answers;
+            public readonly Dictionary<string, RoomAudio> Audio = new Dictionary<string, RoomAudio>();
             public readonly Dictionary<string, RoomPlayer> Players = new Dictionary<string, RoomPlayer>();
             public readonly List<FakeRoomSync> Clients = new List<FakeRoomSync>();
         }
@@ -126,13 +127,17 @@ namespace HypaCore.Hybrid
         readonly string _uid;
         long _lastPose = long.MinValue;
 
-        public FakeRoomSync(FakeRoomServer server = null, string uid = "fake-uid")
+        public FakeRoomSync(FakeRoomServer server = null, string uid = "fake-uid", RoomIdentity identity = null)
         {
             _server = server ?? FakeRoomServer.Shared;
-            _uid = uid;
+            _uid = identity?.Uid ?? uid;
+            _identity = identity ?? RoomIdentity.Own(_uid, RoomAccountTypes.Anonymous);
         }
 
+        readonly RoomIdentity _identity;
         public string Code { get; private set; }
+        public string Uid => _uid;
+        public RoomIdentity Identity => _identity.Copy();
         public bool IsHost => Code != null && _server.Rooms.TryGetValue(Code, out var room) && room.Info.host == _uid;
         public long ServerTimeMs => _server.Now();
 
@@ -180,6 +185,7 @@ namespace HypaCore.Hybrid
             room.Players[_uid] = Seat(me, seat);
             room.Clients.Add(this);
             Code = normalized;
+            if (RoomHandover.HostGone(room.Players, room.Info.host)) _server.HandOver(room); // the host left while everyone else was away
             RoomChanged?.Invoke(Copy(room.Info));
             if (room.Clock != null) ClockChanged?.Invoke(Copy(room.Clock));
             foreach (var c in room.Clients.ToArray()) c.RaisePlayers(room);
@@ -190,7 +196,8 @@ namespace HypaCore.Hybrid
         {
             if (Code == null || !_server.Rooms.TryGetValue(Code, out var room)) { Code = null; return Task.CompletedTask; }
             var wasHost = room.Info.host == _uid;
-            if (wasHost && RoomHandover.NextHost(room.Players, _uid) == null) { _server.Close(Code); return Task.CompletedTask; } // nobody is left
+            // close only when nobody else holds a seat: a friend who is offline for a moment (a reload) can still come back
+            if (wasHost && !RoomLeave.OthersSeated(room.Players, _uid)) { _server.Close(Code); return Task.CompletedTask; }
             room.Players.Remove(_uid);
             room.Clients.Remove(this);
             if (wasHost) _server.HandOver(room);
@@ -221,6 +228,16 @@ namespace HypaCore.Hybrid
             var room = Mine();
             room.Players[_uid] = Seat(me, room.Players[_uid].seat);
             foreach (var c in room.Clients.ToArray()) c.RaisePlayers(room);
+            if (RoomHandover.HostGone(room.Players, room.Info.host)) _server.HandOver(room);
+            return Task.CompletedTask;
+        }
+
+        public Task SetStoryAsync(string storyId, string language)
+        {
+            var room = Host();
+            room.Info.storyId = storyId ?? "";
+            room.Info.language = language ?? "";
+            foreach (var c in room.Clients.ToArray()) c.RoomChanged?.Invoke(Copy(room.Info));
             return Task.CompletedTask;
         }
 
@@ -244,6 +261,47 @@ namespace HypaCore.Hybrid
             var sent = new RoomAnswer { uid = _uid, q = sentence.q, i = sentence.i, text = sentence.text, last = sentence.last };
             foreach (var c in room.Clients.ToArray()) if (c != this) c.AnswerReceived?.Invoke(Copy(sent));
             return Task.CompletedTask;
+        }
+
+        /// <summary>For tests: while set, publishing, listing and fetching shared audio fail like a dropped connection.</summary>
+        public bool AudioOffline;
+        /// <summary>The database's rules have no audio paths (as before they are deployed): every clip read or write is refused.</summary>
+        public bool AudioRefused;
+        /// <summary>For tests: how many clips this client published (a key already in the room does not count).</summary>
+        public int AudioPublished;
+
+        public Task PublishAudioAsync(RoomAudio audio)
+        {
+            var room = Mine();
+            if (AudioOffline) throw new System.IO.IOException("offline");
+            if (AudioRefused) throw new RoomException(RoomError.AudioRefused, "refused");
+            RoomAudioKey.Require(audio);
+            if (room.Audio.ContainsKey(audio.key)) return Task.CompletedTask; // the first clip stays
+            var kept = Copy(audio);
+            kept.uid = _uid;
+            kept.at = _server.Now();
+            kept.bytes = audio.bytes > 0 ? audio.bytes : (int)(audio.data.Length * 3L / 4);
+            room.Audio[kept.key] = kept;
+            AudioPublished++;
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyDictionary<string, RoomAudio>> ListAudioAsync()
+        {
+            var room = Mine();
+            if (AudioOffline) throw new System.IO.IOException("offline");
+            if (AudioRefused) throw new RoomException(RoomError.AudioRefused, "refused");
+            var list = new Dictionary<string, RoomAudio>();
+            foreach (var pair in room.Audio) { var c = Copy(pair.Value); c.data = null; list[pair.Key] = c; }
+            return Task.FromResult<IReadOnlyDictionary<string, RoomAudio>>(list);
+        }
+
+        public Task<RoomAudio> GetAudioAsync(string key)
+        {
+            var room = Mine();
+            if (AudioOffline) throw new System.IO.IOException("offline");
+            if (AudioRefused) throw new RoomException(RoomError.AudioRefused, "refused");
+            return Task.FromResult(key != null && room.Audio.TryGetValue(key, out var a) ? Copy(a) : null);
         }
 
         /// <summary>While set, <see cref="SubmitGameAsync"/> keeps results until <see cref="ReleaseGameResults"/>.</summary>
@@ -301,6 +359,10 @@ namespace HypaCore.Hybrid
         static RoomPlayer Copy(RoomPlayer p) => new RoomPlayer { name = p.name, platform = p.platform, seat = p.seat, online = p.online, handUp = p.handUp };
         static RoomInfo Copy(RoomInfo i) => new RoomInfo { host = i.host, storyId = i.storyId, language = i.language, state = i.state, createdAt = i.createdAt };
         static RoomAnswer Copy(RoomAnswer a) => new RoomAnswer { uid = a.uid, q = a.q, i = a.i, text = a.text, last = a.last };
+        static RoomAudio Copy(RoomAudio a) => new RoomAudio
+        {
+            key = a.key, uid = a.uid, lang = a.lang, mime = a.mime, model = a.model, voice = a.voice, sampleRate = a.sampleRate, bytes = a.bytes, at = a.at, data = a.data,
+        };
         static RoomClock Copy(RoomClock c) => new RoomClock { lineIndex = c.lineIndex, startedAtServerMs = c.startedAtServerMs, paused = c.paused };
     }
 

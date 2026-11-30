@@ -2,6 +2,18 @@
   "rules": {
     ".read": false,
     ".write": false,
+    "circleLinks": {
+      "$cuid": {
+        ".write": "auth != null && auth.uid === $cuid",
+        ".validate": "newData.hasChildren(['accountType', 'reason', 'platform', 'at'])",
+        "account": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128 && newData.val() !== $cuid" },
+        "accountType": { ".validate": "newData.isString() && newData.val().matches(/^(anonymous|linked|none|unknown)$/) && ((newData.val() === 'none') === !newData.parent().child('account').exists())" },
+        "reason": { ".validate": "newData.isString() && newData.val().matches(/^(no_sign_in|token_failed|token_timeout|refused|write_timeout)$/)" },
+        "platform": { ".validate": "newData.isString() && newData.val().matches(/^(quest|android|ios|web|editor)$/)" },
+        "at": { ".validate": "newData.isNumber() && newData.val() === now" },
+        "$other": { ".validate": false }
+      }
+    },
     "rooms": {
       ".indexOn": ["createdAt"],
       "$code": {
@@ -64,6 +76,39 @@
             "i": { ".validate": "newData.isNumber() && newData.val() >= 0" },
             "text": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 1000" },
             "last": { ".validate": "newData.isBoolean()" },
+            "$other": { ".validate": false }
+          }
+        },
+        "audio": {
+          "$key": {
+            ".read": "auth != null && root.child('rooms').child($code).child('players').child(auth.uid).exists()",
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('rooms').child($code).child('players').child(auth.uid).exists()",
+            ".validate": "$key.matches(/^[0-9a-f]{20}$/) && newData.hasChildren(['uid', 'lang', 'mime', 'bytes', 'at', 'data']) && newData.child('uid').val() === auth.uid",
+            "uid": { ".validate": "newData.isString()" },
+            "lang": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 16" },
+            "mime": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64" },
+            "model": { ".validate": "newData.isString() && newData.val().length <= 200" },
+            "voice": { ".validate": "newData.isString() && newData.val().length <= 64" },
+            "sampleRate": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+            "bytes": { ".validate": "newData.isNumber() && newData.val() > 0" },
+            "at": { ".validate": "newData.isNumber() && newData.val() === now" },
+            "data": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 10000000" },
+            "$other": { ".validate": false }
+          }
+        },
+        "audioIndex": {
+          ".read": "auth != null && root.child('rooms').child($code).child('players').child(auth.uid).exists()",
+          "$key": {
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('rooms').child($code).child('players').child(auth.uid).exists()",
+            ".validate": "$key.matches(/^[0-9a-f]{20}$/) && root.child('rooms').child($code).child('audio').child($key).exists() && newData.hasChildren(['uid', 'lang', 'mime', 'bytes', 'at']) && newData.child('uid').val() === auth.uid",
+            "uid": { ".validate": "newData.isString()" },
+            "lang": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 16" },
+            "mime": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64" },
+            "model": { ".validate": "newData.isString() && newData.val().length <= 200" },
+            "voice": { ".validate": "newData.isString() && newData.val().length <= 64" },
+            "sampleRate": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+            "bytes": { ".validate": "newData.isNumber() && newData.val() > 0" },
+            "at": { ".validate": "newData.isNumber() && newData.val() === now" },
             "$other": { ".validate": false }
           }
         },

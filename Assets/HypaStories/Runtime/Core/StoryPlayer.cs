@@ -112,7 +112,11 @@ namespace HypaStories
         {
             // the opening line asks Auto first, so the voice locked for the story is the one that speaks it; the next line then
             // asks for that same voice instead of waiting on a filler
-            var first = _voice.PrepareAsync(Text(0), Spoken(0), ct);
+            // A circle's guest does not ask for it: the host's clip comes when the host starts the story, and a guest that asked now
+            // would speak a line the host has not said yet (a second call, and maybe a second voice).
+            Task first;
+            if (_voice.ListensToRoom) { _voice.Prefetch(Text(0), Spoken(0)); first = Task.CompletedTask; }
+            else first = _voice.PrepareNarrationAsync(Text(0), Spoken(0), ct);
             for (var k = 1; k <= Ahead && k < Caps.Length; k++) _voice.Prefetch(Text(k), Spoken(k)); // they wait for the opening line's voice
             var lines = StoryLanguages.Lines(Language.Code);
             foreach (var text in lines.Filler) _voice.Prefetch(text, Language);
@@ -183,7 +187,7 @@ namespace HypaStories
         // The fetch carries on after a timeout, so the line's audio is cached for the next time it is read.
         async Task<SpeechLine> PrepareLine(string text, StoryLanguage lang, CancellationToken ct)
         {
-            var prepared = _voice.PrepareAsync(text, lang, ct);
+            var prepared = _voice.PrepareNarrationAsync(text, lang, ct);
             if (await Task.WhenAny(prepared, HypaAsync.Delay(LineTimeoutMs, ct)) == prepared) return await prepared;
             ct.ThrowIfCancellationRequested();
             if (HypaTrace.Enabled) HypaTrace.Add("player", $"line timed out after {LineTimeoutMs / 1000}s: plays silently");

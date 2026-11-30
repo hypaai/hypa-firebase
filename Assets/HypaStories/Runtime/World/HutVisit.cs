@@ -140,7 +140,7 @@ namespace HypaStories
             _ui = new GameObject("Hypa Stories Hut UI").transform;
             _panel = new PlayerView(_ui, () => _story.Jump(-1), () => _story.TogglePause(), () => _story.Jump(1), OpenTry, CornerTap, Close,
                 toggleSound, q => _ask.SubmitText(q));
-            _panel.Follow.Height = -0.55f; // lower than by the fire: she sits just beyond it, and her face stays in view over its top edge
+            _panel.Follow.Height = PhoneUi.Active ? -0.32f : -0.55f; // lower than by the fire: she sits just beyond it, and her face stays in view over its top edge
             _ask = new AskFlow(_story, _voice, mic, qa, _panel, () => _story.Language, asking => { if (asking) CancelRemarks(); });
             // its own translate, in this panel: the same recording as Ask (proven on the headset), not the live stream
             if (qa is HybridStoryQa hybrid)

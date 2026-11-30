@@ -137,7 +137,7 @@ namespace HypaCore.Hybrid
                 case LiveLangs: return "en,fr,es,sw";
                 case LiveVoice: return "Gacrux";
                 case TalkMaxSeconds: return "300";
-                case ProxyDailySecondsPerUser: return "600";
+                case ProxyDailySecondsPerUser: return "1800";
                 case ProxyDailyRequestsPerUser: return "400";
                 case ProxyGlobalDailySeconds: return "20000";
                 case ProxyGlobalDailyRequests: return "10000";

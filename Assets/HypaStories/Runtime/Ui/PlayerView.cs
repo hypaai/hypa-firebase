@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HypaCore;
 using TMPro;
 using UnityEngine;
 
@@ -30,6 +31,9 @@ namespace HypaStories
         readonly Transform _lines, _qa;
         readonly KitPanel _fill, _level;
         readonly KitButton _pause, _ask, _sound, _tryOffer;
+        readonly KitButton _skipBack, _skipForward;
+        readonly TextMeshPro _tip;
+        bool _othersQuestion;
         readonly KitIcon _hintIcon;
         readonly List<KitButton> _suggestions = new List<KitButton>();
         readonly Action<string> _pick;
@@ -53,12 +57,14 @@ namespace HypaStories
             Root.SetParent(uiRoot, false);
             Follow = Root.gameObject.AddComponent<FollowView>();
             // about 24° below the eyes: its top edge stays under the storyteller's head whether you sit or stand
-            Follow.Distance = 0.9f; Follow.Height = -0.4f; Follow.Threshold = 30f;
+            Follow.Distance = 0.9f; Follow.Height = PhoneUi.Active ? -0.32f : -0.4f; Follow.Threshold = 30f;
             Kit.Glass(Root, "Panel", new Vector3(0f, 0f, 0.006f), new Vector2(W, H), 0.04f);
 
             // header: back, title, sound
-            Kit.Button(Root, new Vector3(-W / 2f + 0.05f, H / 2f - 0.05f, 0f), new Vector2(0.056f, 0.056f), null, "arrow-left", KitStyle.Ghost, back);
-            _sound = Kit.Button(Root, new Vector3(W / 2f - 0.05f, H / 2f - 0.05f, 0f), new Vector2(0.056f, 0.056f), null, "volume-2", KitStyle.Ghost, toggleSound);
+            var phone = PhoneUi.Active;
+            float corner = phone ? 0.08f : 0.056f;
+            Kit.Button(Root, new Vector3(-W / 2f + (phone ? 0.06f : 0.05f), H / 2f - 0.05f, 0f), new Vector2(corner, corner), null, "arrow-left", KitStyle.Ghost, back);
+            _sound = Kit.Button(Root, new Vector3(W / 2f - (phone ? 0.06f : 0.05f), H / 2f - 0.05f, 0f), new Vector2(corner, corner), null, "volume-2", KitStyle.Ghost, toggleSound);
             _kicker = Kit.Text(Root, "", 0.0115f, new Vector3(0f, H / 2f - 0.036f, 0f), new Vector2(0.46f, 0.02f), KitTheme.Ember, TextAlignmentOptions.Center, KitFont.UiBold);
             _kicker.characterSpacing = 14f;
             _title = Kit.Text(Root, "", 0.026f, new Vector3(0f, H / 2f - 0.064f, 0f), new Vector2(0.46f, 0.035f), KitTheme.Paper, TextAlignmentOptions.Center, KitFont.Serif, 12, false);
@@ -99,15 +105,18 @@ namespace HypaStories
             Kit.Panel(Root, "Track", new Vector3(0f, y, 0.002f), new Vector2(W - 0.1f, 0.006f), 0.003f,
                 new Color(1f, 1f, 1f, 0.12f), new Color(1f, 1f, 1f, 0.12f), KitTheme.Clear, 11, 0f);
             _fill = Kit.Panel(Root, "Fill", new Vector3(0f, y, 0f), new Vector2(0.01f, 0.006f), 0.003f, KitTheme.Ember, KitTheme.EmberDeep, KitTheme.Clear, 12, 0f);
-            _time = Kit.Text(Root, "", 0.0115f, new Vector3(W / 2f - 0.1f, y - 0.017f, 0f), new Vector2(0.15f, 0.02f), KitTheme.Dim, TextAlignmentOptions.Right);
+            _time = Kit.Text(Root, "", 0.0115f, new Vector3(W / 2f - 0.1f, y + (phone ? 0.018f : -0.017f), 0f), new Vector2(0.15f, 0.02f), KitTheme.Dim, TextAlignmentOptions.Right);
 
-            // transport, Ask, and the raise-a-hand hint
-            var cy = -H / 2f + 0.052f;
-            Kit.Button(Root, new Vector3(-0.075f, cy, 0f), new Vector2(0.056f, 0.056f), null, "skip-back", KitStyle.Ghost, prev);
-            _pause = Kit.Button(Root, new Vector3(0f, cy, 0f), new Vector2(0.07f, 0.07f), null, "pause", KitStyle.Primary, pause);
-            Kit.Button(Root, new Vector3(0.075f, cy, 0f), new Vector2(0.056f, 0.056f), null, "skip-forward", KitStyle.Ghost, next);
+            // transport, Ask, and the raise-a-hand hint. On a phone the row sits below the progress bar, and Ask stays clear of the time.
+            var cy = -H / 2f + (phone ? 0.045f : 0.052f);
+            float skip = phone ? 0.08f : 0.056f, pauseS = phone ? 0.09f : 0.07f, gap = phone ? 0.115f : 0.075f;
+            _skipBack = Kit.Button(Root, new Vector3(-gap, cy, 0f), new Vector2(skip, skip), null, "skip-back", KitStyle.Ghost, prev);
+            _pause = Kit.Button(Root, new Vector3(0f, cy, 0f), new Vector2(pauseS, pauseS), null, "pause", KitStyle.Primary, pause);
+            _skipForward = Kit.Button(Root, new Vector3(gap, cy, 0f), new Vector2(skip, skip), null, "skip-forward", KitStyle.Ghost, next);
+            // why a disabled control does nothing (a guest in a Story Circle), just above the progress bar
+            _tip = Kit.Text(Root, "", 0.0145f, new Vector3(0f, -H / 2f + 0.127f, 0f), new Vector2(0.44f, 0.022f), KitTheme.Ember, TextAlignmentOptions.Center, KitFont.UiBold);
             // made with the longest word it shows ("Speak", while translating) so the label never runs into the icon
-            _ask = Kit.Button(Root, new Vector3(W / 2f - 0.1f, cy, 0f), new Vector2(0.14f, 0.056f), "Speak", "mic", KitStyle.Primary, () => _askTap(), null, 0.02f);
+            _ask = Kit.Button(Root, new Vector3(W / 2f - 0.1f, cy, 0f), new Vector2(0.14f, phone ? 0.064f : 0.056f), "Speak", "mic", KitStyle.Primary, () => _askTap(), null, phone ? 0.022f : 0.02f);
             _ask.SetLabel("Ask");
             // only at the end of a campfire story: opens Hypa Translate in this same panel. A panel made without it (the hut's)
             // has no such button at all
@@ -136,7 +145,7 @@ namespace HypaStories
             // hide: a small tab on the panel's top edge, clear of the title; shown again from the same tab low down, where the
             // panel's lower edge was, out of the fire's way
             _hideAt = new Vector3(0f, H / 2f + 0.012f, -0.002f);
-            _hide = Kit.Button(Root, _hideAt, new Vector2(0.046f, 0.046f), null, "chevron-down", KitStyle.Ghost, () => SetHidden(!Hidden));
+            _hide = Kit.Button(Root, _hideAt, Vector2.one * (phone ? 0.07f : 0.046f), null, "chevron-down", KitStyle.Ghost, () => SetHidden(!Hidden));
 
             Fade = Root.gameObject.AddComponent<KitGroup>();
             SetState(AskState.Idle, "");
@@ -207,6 +216,75 @@ namespace HypaStories
         }
 
         static string Fmt(float s) => $"{Mathf.FloorToInt(s / 60f)}:{Mathf.FloorToInt(s % 60f):00}";
+
+        /// <summary>
+        /// Play/pause and skipping, on or off. Off for a guest in a Story Circle: the host leads, and the guest hears the story
+        /// where the host is.
+        /// </summary>
+        public void SetTransport(bool enabled)
+        {
+            _pause.Interactable = enabled;
+            _skipBack.Interactable = enabled;
+            _skipForward.Interactable = enabled;
+        }
+
+        public bool TransportEnabled => _pause.Interactable;
+
+        /// <summary>
+        /// The Ask button, on or off. Off in a Story Circle while another player's question is on: one question at a time, so Hypa is
+        /// never asked twice for the same moment of the story.
+        /// </summary>
+        public void SetAskEnabled(bool enabled) => _ask.Interactable = enabled;
+
+        public bool AskEnabled => _ask.Interactable;
+
+        /// <summary>What a tap on the disabled Ask button does (shows who is asking, with <see cref="ShowTip"/>).</summary>
+        public void SetAskBlocked(Action blocked) => _ask.OnBlocked = blocked;
+
+        /// <summary>What a tap on a disabled play/pause or skip does (shows why, with <see cref="ShowTip"/>).</summary>
+        public void SetTransportBlocked(Action blocked)
+        {
+            _pause.OnBlocked = blocked;
+            _skipBack.OnBlocked = blocked;
+            _skipForward.OnBlocked = blocked;
+        }
+
+        /// <summary>A short line above the controls (empty hides it).</summary>
+        public void ShowTip(string text) => _tip.text = text ?? "";
+        public string Tip => _tip.text;
+
+        /// <summary>
+        /// Another player's question in a Story Circle: the Q&amp;A shows on this device too, with who asked. The question itself
+        /// stays on the asker's device (the room never carries it); the answer appears here as it is spoken.
+        /// </summary>
+        public void ShowOthersQuestion(string name, bool answering)
+        {
+            var who = string.IsNullOrWhiteSpace(name) ? "Your friend" : name;
+            _othersQuestion = true;
+            _othersAnswering = answering;
+            SetState(answering ? AskState.Answering : AskState.Thinking, answering ? who + " asked a question" : who + " is asking…");
+            _question.text = answering ? "Answering " + who : "Listening to " + who;
+            if (!answering) _answer.text = "";
+            // their answer being spoken here can be skipped (this device's sentence only); while they are still asking there is nothing to skip
+            if (!_translateOpen) SetCorner(answering ? "Skip" : "Ask", answering ? "skip-forward" : "mic");
+        }
+
+        /// <summary>The other player's question is over: back to the story.</summary>
+        public void EndOthersQuestion()
+        {
+            if (!_othersQuestion) return;
+            _othersQuestion = false;
+            _othersAnswering = false;
+            SetState(AskState.Idle, "");
+            _question.text = "";
+            _answer.text = "";
+        }
+
+        public bool ShowingOthersQuestion => _othersQuestion;
+
+        /// <summary>Another player's answer is being spoken here: the corner button reads Skip and skips the sentence being said.</summary>
+        public bool OthersAnswering => _othersQuestion && _othersAnswering;
+        bool _othersAnswering;
 
         /// <summary>"Pause" / "Resume" / "Replay": the big round button shows pause, play or replay.</summary>
         public void SetPauseLabel(string s)
