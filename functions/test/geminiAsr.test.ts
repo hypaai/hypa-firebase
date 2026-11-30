@@ -121,10 +121,7 @@ describe("VertexGeminiAsrClient", () => {
       contents: [
         {
           role: "user",
-          parts: [
-            { inlineData: { mimeType: "audio/wav", data: SAMPLE_AUDIO } },
-            { text: buildAsrPrompt("English") },
-          ],
+          parts: [{ inlineData: { mimeType: "audio/wav", data: SAMPLE_AUDIO } }, { text: buildAsrPrompt("English") }],
         },
       ],
       generationConfig: { temperature: 0 },
@@ -144,10 +141,9 @@ describe("VertexGeminiAsrClient", () => {
       getAccessToken: async () => "adc-token",
       fetchImpl: (async (_url: string | URL, init?: RequestInit) => {
         sentBody = JSON.parse(String(init?.body));
-        return new Response(
-          JSON.stringify({ candidates: [{ content: { parts: [{ text: "Bonjour" }] } }] }),
-          { status: 200 },
-        );
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "Bonjour" }] } }] }), {
+          status: 200,
+        });
       }) as typeof fetch,
     });
 
@@ -157,9 +153,10 @@ describe("VertexGeminiAsrClient", () => {
       timeoutMs: ASR_TIER_TIMEOUT_MS.flash,
     });
 
-    expect((sentBody as { contents: { parts: { inlineData?: { mimeType: string } }[] }[] }).contents[0].parts[0].inlineData?.mimeType).toBe(
-      "audio/wav",
-    );
+    expect(
+      (sentBody as { contents: { parts: { inlineData?: { mimeType: string } }[] }[] }).contents[0].parts[0].inlineData
+        ?.mimeType,
+    ).toBe("audio/wav");
     expect(res.transcript).toBe("Bonjour");
   });
 });

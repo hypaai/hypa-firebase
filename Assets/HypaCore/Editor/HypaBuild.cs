@@ -166,6 +166,8 @@ namespace HypaCore.EditorTools
         public void OnPostprocessBuild(BuildReport report)
         {
             if (report.summary.platform != BuildTarget.WebGL) return;
+            // GameCI builds the player in a container. The workflow bundles Firebase on the runner.
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-hypaDeferFirebaseBundle") >= 0) return;
             var script = Path.GetFullPath("tools/web/build-firebase.mjs");
             var output = Path.GetFullPath(report.summary.outputPath);
             var start = new System.Diagnostics.ProcessStartInfo

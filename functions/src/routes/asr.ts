@@ -89,7 +89,11 @@ export const asr: Route = async (body, hypa, ctx) => {
       }
 
       // Tier 3: Hypa API ASR (all 8 languages, including Pidgin, and fallback for Tiers 1-2).
-      const { transcript, language: detectedLanguage, route } = await hypa.asr({
+      const {
+        transcript,
+        language: detectedLanguage,
+        route,
+      } = await hypa.asr({
         audioBase64: audio,
         sourceLang,
         model: hypaModel,

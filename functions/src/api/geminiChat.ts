@@ -7,10 +7,7 @@ export const GEMINI_FLASH_LITE_CHAT = "gemini-3.5-flash-lite" as const;
 export const GEMINI_FLASH_CHAT = "gemini-3.5-flash" as const;
 export const GEMINI_PRO_CHAT = "gemini-3.1-pro" as const;
 
-export type GeminiChatModel =
-  | typeof GEMINI_FLASH_LITE_CHAT
-  | typeof GEMINI_FLASH_CHAT
-  | typeof GEMINI_PRO_CHAT;
+export type GeminiChatModel = typeof GEMINI_FLASH_LITE_CHAT | typeof GEMINI_FLASH_CHAT | typeof GEMINI_PRO_CHAT;
 
 export interface GeminiChatTier {
   model: GeminiChatModel;

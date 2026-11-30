@@ -353,10 +353,7 @@ describe("/hypa/chat Tiers 2 -> 5 fallback chain", () => {
     });
 
     expect(out.content).toBe("Second model answered!");
-    expect(seenModels).toEqual([
-      "meta/meta-models/Muse-Spark-Open-816B-A42B:baseten",
-      "google/gemini-3.5-flash",
-    ]);
+    expect(seenModels).toEqual(["meta/meta-models/Muse-Spark-Open-816B-A42B:baseten", "google/gemini-3.5-flash"]);
     expect(signals[0]).not.toBe(signals[1]);
   });
 

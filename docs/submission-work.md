@@ -152,6 +152,7 @@ On an iPhone with Apple Intelligence, answers come from Apple's on-device model;
 - **Speech fallback** routes a rejected cloud transcription to on-device recognition when the story language is supported. WebGL retains typed and suggested questions. Opening or replaying a story resets the voice selection and the cloud retry delay.
 - **WebGL offline startup** warms the same versioned cache used by the service worker on the first visit. Chrome's on-device model uses a cached local bridge independent of the Firebase SDK. The service worker normalizes compressed build assets and skips `/hypa/**` and Firebase APIs.
 - **WebGL authentication and answer recovery** packages the Firebase SDK with the game, retries invalid anonymous emulator sessions once, and falls back to saved answers when the answer deadline expires. Chrome model availability and streaming have time limits.
+- **WebGL CI** bundles Firebase on the GitHub runner before artifact upload or Hosting deploy, using the locked dependencies in `tools/web`. Local Unity builds still bundle Firebase during postprocessing.
 - **Tests**: EditMode tests across `OfflineQuestionsTests`, `DeviceTtsTests`, `OfflineUiTests`, and `HypaProxyClientTests`.
 
 ## G10 (HYP-205): the old woman talks back
