@@ -188,10 +188,10 @@ The same builds are in Unity under **Hypa → Build**. Web, Android and iOS are 
 
 A build you make yourself is signed with your own key, so the live `hypa-firebase` project's App Check doesn't recognise it. The stories, games and controls all work, but the storyteller's voice and her answers stay off (lines play silently with subtitles). For the full app with none of these steps, use [hypa-firebase.web.app](https://hypa-firebase.web.app).
 
-**Want the voice and answers in your own build?** Ask us for a debug token through the hackathon's [Devpost page](https://firebasehybridaihackathon.devpost.com/). It is already registered for web, Android, iPhone and Quest. Put it in `.env.local` at the repository root (Git ignores it, like `functions/.secret.local`), run the setup once, then build:
+**Want the voice and answers in your own build?** Use the App Check debug token in our submission's testing notes on the hackathon's [Devpost page](https://firebasehybridaihackathon.devpost.com/). It is already registered with our Firebase project. Put it in `.env.local` at the repository root (Git ignores it, like `functions/.secret.local`), run the setup once, then build:
 
 ```bash
-echo 'APPCHECK_DEBUG_TOKEN=<the token we sent you>' > .env.local
+echo 'APPCHECK_DEBUG_TOKEN=<the token from our submission>' > .env.local
 python3 tools/appcheck-debug.py setup     # writes the local configs (git-ignored); no Firebase login needed
 tools/build.sh web                        # or android, quest, ios
 ```
@@ -243,7 +243,7 @@ Tests: `npm --prefix functions test`. Details and deployment: [docs/hypa-proxy.m
 
 ### The storyteller is silent (subtitles only)
 
-The app can't reach the Hypa proxy. Check the internet connection. In a local build, check that `.env.local` has the token we sent you and that you ran `python3 tools/appcheck-debug.py setup` before building, or that the proxy is running ([step 5](#5-run-the-hypa-proxy-locally)). On a local web page, a console line `exchangeDebugToken` … `403` means the token is not registered: ask us for a fresh one.
+The app can't reach the Hypa proxy. Check the internet connection. In a local build, check that `.env.local` has the token from our submission and that you ran `python3 tools/appcheck-debug.py setup` before building, or that the proxy is running ([step 5](#5-run-the-hypa-proxy-locally)). On a local web page, a console line `exchangeDebugToken` … `403` means the token is not registered for that app: tell us on Devpost.
 
 ### The first Yorùbá, Hausa or Igbo line is slow
 
