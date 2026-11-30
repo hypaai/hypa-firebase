@@ -391,10 +391,10 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
 
 ## Story Circle: the circle box sits in the corner
 
-- The circle box (code, Copy code, Copy link, Leave) sat over the story panel, where it crowded the race's standings. It is now pinned to
-  the top-left corner of what you see (`ScreenCorner`): fixed to the screen on a phone and the web (inside the safe area, so clear of a
-  notch; drawn smaller if the phone is held upright and it would not fit), and head-locked at the top left of the view on Quest (28° left,
-  18° up, not at the lens's edge). It draws on top of the world. On a phone it is two rows, elsewhere one.
+- The circle box (code, Copy code, Copy link, Leave) sat over the story panel, where it crowded the race's standings. On a phone and on
+  the web it is pinned to the top-left corner of the screen (`ScreenCorner`): inside the safe area, so clear of a notch, and drawn smaller
+  if the phone is held upright and it would not fit. It draws on top of the world there. On Quest it stays above the story panel, and it
+  does not draw through the world. On a phone it is two rows, elsewhere one.
 - Checked by rendering a phone view in the editor; not yet on a device or on Quest. Tests: Unity EditMode 941 of 942 pass (6000.6.8f1; the
   clay-pot picture size fails on clean `main` too), 2 new on the corner.
 

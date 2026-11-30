@@ -87,6 +87,7 @@ namespace HypaStories
         int _roomNoteId;
         KitGroup _codeChip;                 // the circle's code, on screen for as long as you are in the circle
         ScreenCorner _codeCorner;
+        FollowView _codeFollow;
         FollowView _roomNoteFollow;
         TMPro.TextMeshPro _codeChipText;
         KitButton _copyCode, _copyLink;
@@ -292,11 +293,19 @@ namespace HypaStories
                 // Back keeps you in the circle (the host picks the next story); this is the way out
                 Kit.Button(chip, new Vector3(0.2f, 0f, 0f), new Vector2(0.11f, 0.038f), "Leave", "log-out", KitStyle.Ghost, () => _ = LeaveCircleFromChipAsync(), null, 0.014f);
             }
-            // in the top-left corner of what you see: fixed to the screen on a phone or the web, head-locked in a headset. Above the
-            // story panel it crowded the race's standings and the story; in the corner it is out of the way of everything
-            var corner = _codeCorner = chip.gameObject.AddComponent<ScreenCorner>();
-            corner.Size = PhoneUi.Active ? new Vector2(CodeChipPhoneW, CodeChipPhoneH) : new Vector2(CodeChipW, CodeChipH);
-            corner.Scale = PhoneUi.Active ? PhoneUi.Panel : 1f;
+            // On a phone and on the web the bar sits in the top-left corner, out of the way of the story and the race. Quest keeps it
+            // floating above the story panel, where it was, and it is not drawn through the world.
+            if (CodeInCorner)
+            {
+                var corner = _codeCorner = chip.gameObject.AddComponent<ScreenCorner>();
+                corner.Size = PhoneUi.Active ? new Vector2(CodeChipPhoneW, CodeChipPhoneH) : new Vector2(CodeChipW, CodeChipH);
+                corner.Scale = PhoneUi.Active ? PhoneUi.Panel : 1f;
+            }
+            else
+            {
+                var cf = _codeFollow = chip.gameObject.AddComponent<FollowView>();
+                cf.Distance = 1.0f; cf.Height = 0.17f; // above the story panel, clear of the room note below it
+            }
             _codeChip = chip.gameObject.AddComponent<KitGroup>();
             _codeChip.Refresh();
             _codeChip.Set(0f);
@@ -1244,6 +1253,14 @@ namespace HypaStories
             _audio.Tap();
             _ = JoinCircleAsync(code, rejoin: true);
         }
+
+        /// <summary>The circle code sits in the screen corner on a phone and on the web. Quest keeps it above the story panel.</summary>
+        static bool CodeInCorner =>
+#if UNITY_WEBGL && !UNITY_EDITOR
+            true;
+#else
+            PhoneUi.Active;
+#endif
 
         /// <summary>The circle bar on a phone: two rows, this wide and tall before the panel scale.</summary>
         public const float CodeChipPhoneW = 0.38f, CodeChipPhoneH = 0.115f;
@@ -2297,8 +2314,12 @@ namespace HypaStories
             _copyLink.SetLabel("Copy link");
             _codeChip.Refresh();
             _codeChip.Set(1f);
-            var view = _cam != null ? _cam.GetComponent<Camera>() : null;
-            if (view != null) _codeCorner.Place(view);
+            if (_codeCorner != null)
+            {
+                var view = _cam != null ? _cam.GetComponent<Camera>() : null;
+                if (view != null) _codeCorner.Place(view);
+            }
+            else _codeFollow.Snap();
         }
 
         void CopyCircle(bool link)

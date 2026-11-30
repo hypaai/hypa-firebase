@@ -63,7 +63,7 @@ namespace HypaStories
             Root.SetParent(uiRoot, false);
             Follow = Root.gameObject.AddComponent<FollowView>();
             // about 24° below the eyes: its top edge stays under the storyteller's head whether you sit or stand
-            Follow.Distance = 0.9f; Follow.Height = PhoneUi.Active ? -0.285f : -0.4f; // (a phone's taller panel is raised so its bottom edge stays where it was) Follow.Threshold = 30f;
+            Follow.Distance = 0.9f; Follow.Height = PhoneUi.Active ? -0.285f : -0.4f; Follow.Threshold = 30f; // a phone's taller panel is raised so its bottom edge stays where it was
             Kit.Glass(Root, "Panel", new Vector3(0f, 0f, 0.006f), new Vector2(W, H), 0.04f);
 
             // header: back, title, sound
