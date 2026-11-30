@@ -13,7 +13,9 @@ async function nanoStatus() {
   if (!("LanguageModel" in self)) return "unavailable";
   const gate = withTimeoutSignal(null, 2000);
   try {
-    return await waitForModel(self.LanguageModel.availability(ON_DEVICE), gate.signal);
+    const status = await waitForModel(self.LanguageModel.availability(ON_DEVICE), gate.signal);
+    if (status === "available") warmBaseSession();
+    return status;
   } catch (e) {
     if (gate.didTimeout()) return "unavailable";
     throw e;
@@ -22,8 +24,40 @@ async function nanoStatus() {
   }
 }
 
-const NANO_FIRST_CHUNK_MS = 20000;
-let baseEntry = null; // { promise, ctrl, settled }
+const NANO_FIRST_CHUNK_MS = 38000;
+const NANO_WARM_TIMEOUT_MS = 120000;
+let baseEntry = null; // { promise, ctrl, settled, startedAt }
+
+function warmBaseSession() {
+  if (baseEntry || !("LanguageModel" in self)) return baseEntry;
+  const ctrl = new AbortController();
+  const startedAt = Date.now();
+  const entry = { ctrl, settled: false, promise: null, startedAt };
+  const warmTimer = setTimeout(() => {
+    if (!entry.settled) {
+      if (baseEntry === entry) baseEntry = null;
+      try { ctrl.abort(new BridgeError("timeout", "On-device model warm-up timed out.")); } catch {}
+    }
+  }, NANO_WARM_TIMEOUT_MS);
+  console.log("Hypa Nano: warming base LanguageModel session...");
+  entry.promise = self.LanguageModel.create({ ...ON_DEVICE, signal: ctrl.signal })
+    .then(s => {
+      clearTimeout(warmTimer);
+      entry.settled = true;
+      console.log("Hypa Nano: base session ready in " + (Date.now() - startedAt) + " ms");
+      return s;
+    })
+    .catch(err => {
+      clearTimeout(warmTimer);
+      if (baseEntry === entry) baseEntry = null;
+      console.warn("Hypa Nano: base session failed:", err?.name || err?.message || err);
+      throw err;
+    });
+  // Prevent unhandled rejection when warming in the background before any caller awaits it.
+  entry.promise.catch(() => {});
+  baseEntry = entry;
+  return entry;
+}
 
 function withTimeoutSignal(parentSignal, ms) {
   const ctrl = new AbortController();
@@ -64,33 +98,14 @@ async function waitForModel(operation, signal) {
 }
 
 async function acquireSession(signal) {
-  if (!baseEntry) {
-    const ctrl = new AbortController();
-    const entry = { ctrl, settled: false, promise: null };
-    entry.promise = self.LanguageModel.create({ ...ON_DEVICE, signal: ctrl.signal })
-      .then(s => { entry.settled = true; return s; })
-      .catch(err => {
-        if (baseEntry === entry) baseEntry = null;
-        throw err;
-      });
-    baseEntry = entry;
-  }
-  const entry = baseEntry;
-  let base;
-  try {
-    base = await waitForModel(entry.promise, signal);
-  } catch (e) {
-    // If this entry is still pending (stalled creation), abort & evict it so the next call can retry cleanly.
-    if (baseEntry === entry && !entry.settled) {
-      baseEntry = null;
-      try { entry.ctrl.abort(e); } catch {}
-    }
-    throw e;
-  }
+  const entry = baseEntry || warmBaseSession();
+  const t0 = Date.now();
+  const base = await waitForModel(entry.promise, signal);
   if (base && typeof base.clone === "function") {
     try {
       const cloned = await waitForModel(base.clone({ signal }), signal);
       if (signal.aborted) { cloned.destroy(); throw signal.reason; }
+      console.log("Hypa Nano: session cloned in " + (Date.now() - t0) + " ms");
       return cloned;
     } catch (e) {
       if (signal.aborted) throw e;

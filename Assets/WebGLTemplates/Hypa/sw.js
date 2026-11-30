@@ -6,7 +6,7 @@
  */
 
 const BUILD_CACHE_PREFIX = "hypa-webgl-build-";
-const BUILD_CACHE_VERSION = "v5";
+const BUILD_CACHE_VERSION = "v7";
 const BUILD_CACHE_NAME = BUILD_CACHE_PREFIX + BUILD_CACHE_VERSION;
 const AUDIO_CACHE_NAME = "hypa-offline-audio-v1";
 

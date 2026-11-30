@@ -46,7 +46,7 @@
     <script src="Build/{{{ LOADER_FILENAME }}}"></script>
     <script>
       // Unity bundles the Firebase SDK into this module. Load it alongside the game.
-      var HYPA_BUILD_CACHE_VERSION = "v5";
+      var HYPA_BUILD_CACHE_VERSION = "v7";
       window.hypaFirebase = import("./firebase-bridge.js?" + HYPA_BUILD_CACHE_VERSION);
       window.hypaFirebase.catch(function () { console.warn("Hypa: Firebase bridge did not load; playing on local data."); });
       window.hypaNano = import("./nano-bridge.js?" + HYPA_BUILD_CACHE_VERSION);

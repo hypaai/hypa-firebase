@@ -2,6 +2,7 @@ var HypaDeviceTtsLibrary = {
     $HypaDeviceTtsState: {
         callbackObject: "",
         currentUtterance: null,
+        speakTimer: null,
 
         pickVoice: function (targetLocale) {
             if (typeof window === "undefined") return null;
@@ -92,32 +93,60 @@ var HypaDeviceTtsLibrary = {
 
         try {
             var synth = window.speechSynthesis;
-            synth.cancel();
+            if (HypaDeviceTtsState.speakTimer !== null) {
+                clearTimeout(HypaDeviceTtsState.speakTimer);
+                HypaDeviceTtsState.speakTimer = null;
+            }
+            var needCancel = Boolean(synth.speaking || synth.pending);
+            if (needCancel) {
+                synth.cancel();
+            }
+            if (synth.paused && typeof synth.resume === "function") {
+                try { synth.resume(); } catch (e) {}
+            }
 
             var utterance = new SpeechSynthesisUtterance(text);
             utterance.voice = voice;
             utterance.lang = voice.lang || locale;
 
             utterance.onstart = function () {
+                if (HypaDeviceTtsState.currentUtterance !== utterance) return;
                 HypaDeviceTtsState.notify("OnTtsStart", id);
             };
             utterance.onend = function () {
-                if (HypaDeviceTtsState.currentUtterance === utterance) {
-                    HypaDeviceTtsState.currentUtterance = null;
-                }
+                if (HypaDeviceTtsState.currentUtterance !== utterance) return;
+                HypaDeviceTtsState.currentUtterance = null;
                 HypaDeviceTtsState.notify("OnTtsDone", id);
             };
             utterance.onerror = function (event) {
-                if (HypaDeviceTtsState.currentUtterance === utterance) {
-                    HypaDeviceTtsState.currentUtterance = null;
-                }
+                if (HypaDeviceTtsState.currentUtterance !== utterance) return;
+                HypaDeviceTtsState.currentUtterance = null;
                 var reason = (event && event.error) ? String(event.error) : "error";
+                console.warn("Hypa DeviceTts: utterance error (" + reason + ") voice=" + (voice.name || ""));
                 HypaDeviceTtsState.notify("OnTtsError", id + "|" + reason);
             };
 
             // Retain a reference until end/error so Chrome does not GC the utterance before onend fires.
             HypaDeviceTtsState.currentUtterance = utterance;
-            synth.speak(utterance);
+            var startSpeak = function () {
+                if (HypaDeviceTtsState.currentUtterance !== utterance) return;
+                try {
+                    if (synth.paused && typeof synth.resume === "function") synth.resume();
+                    synth.speak(utterance);
+                } catch (err) {
+                    HypaDeviceTtsState.currentUtterance = null;
+                    HypaDeviceTtsState.notify("OnTtsError", id + "|speak_failed");
+                }
+            };
+            // On Windows Chrome, calling speak() synchronously right after cancel() can silently drop the new utterance.
+            if (needCancel) {
+                HypaDeviceTtsState.speakTimer = setTimeout(function () {
+                    HypaDeviceTtsState.speakTimer = null;
+                    startSpeak();
+                }, 30);
+            } else {
+                startSpeak();
+            }
             return 1;
         } catch (e) {
             return 0;
@@ -125,6 +154,10 @@ var HypaDeviceTtsLibrary = {
     },
 
     HypaDeviceTts_Stop: function () {
+        if (HypaDeviceTtsState.speakTimer !== null) {
+            clearTimeout(HypaDeviceTtsState.speakTimer);
+            HypaDeviceTtsState.speakTimer = null;
+        }
         HypaDeviceTtsState.currentUtterance = null;
         if (typeof window !== "undefined" && window.speechSynthesis) {
             try {

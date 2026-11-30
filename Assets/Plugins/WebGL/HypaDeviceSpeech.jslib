@@ -76,6 +76,7 @@ mergeInto(LibraryManager.library, {
       .then(function (status) {
         var norm = typeof status === "string" ? status : "unavailable";
         HypaDeviceSpeechState.statuses[locale] = norm;
+        console.log("Hypa Speech: " + locale + " local status = " + norm);
         HypaDeviceSpeechState.notify("OnSpeechLocaleStatus", locale + "|" + norm);
 
         if (installIfDownloadable && norm === "downloadable" && typeof ctor.install === "function") {
@@ -84,6 +85,7 @@ mergeInto(LibraryManager.library, {
           return ctor.install({ langs: [locale], processLocally: true }).then(function (ok) {
             var next = ok ? "available" : "unavailable";
             HypaDeviceSpeechState.statuses[locale] = next;
+            console.log("Hypa Speech: " + locale + " install -> " + next);
             HypaDeviceSpeechState.notify("OnSpeechLocaleStatus", locale + "|" + next);
           });
         }
@@ -129,9 +131,57 @@ mergeInto(LibraryManager.library, {
       HypaDeviceSpeechState.recognizer = rec;
       var recFinished = false;
       var lastFinal = "";
+      var lastInterim = "";
+      var audioEndTimer = null;
+
+      function clearAudioEndTimer() {
+        if (audioEndTimer !== null) {
+          clearTimeout(audioEndTimer);
+          audioEndTimer = null;
+        }
+      }
+
+      rec.onstart = function () {
+        if (recFinished || HypaDeviceSpeechState.recognizer !== rec) return;
+        console.log("Hypa Speech: started local recognition (" + locale + ")");
+      };
+
+      rec.onspeechstart = function () {
+        if (recFinished || HypaDeviceSpeechState.recognizer !== rec) return;
+        clearAudioEndTimer();
+        HypaDeviceSpeechState.notify("OnSpeechLevel", "0.55");
+      };
+
+      rec.onspeechend = function () {
+        if (recFinished || HypaDeviceSpeechState.recognizer !== rec) return;
+        HypaDeviceSpeechState.notify("OnSpeechLevel", "0");
+      };
+
+      // Watchdog for Chrome SODA hangs where audioend fires without ever dispatching onresult or onend.
+      rec.onaudioend = function () {
+        if (recFinished || HypaDeviceSpeechState.recognizer !== rec) return;
+        clearAudioEndTimer();
+        audioEndTimer = setTimeout(function () {
+          audioEndTimer = null;
+          if (recFinished || HypaDeviceSpeechState.recognizer !== rec) return;
+          recFinished = true;
+          HypaDeviceSpeechState.recognizer = null;
+          try { rec.abort(); } catch (e) {}
+          var transcript = (lastFinal || lastInterim || "").trim();
+          HypaDeviceSpeechState.notify("OnSpeechLevel", "0");
+          if (transcript) {
+            console.warn("Hypa Speech: audioend watchdog returning partial transcript len=" + transcript.length);
+            HypaDeviceSpeechState.notify("OnSpeechFinal", transcript);
+          } else {
+            console.warn("Hypa Speech: audioend watchdog triggered (no result/end from browser SODA)");
+            HypaDeviceSpeechState.notify("OnSpeechError", "no_result_timeout");
+          }
+        }, 2500);
+      };
 
       rec.onresult = function (event) {
         if (recFinished || HypaDeviceSpeechState.recognizer !== rec || !event || !event.results) return;
+        clearAudioEndTimer();
         var interim = "";
         var finalText = "";
         for (var i = 0; i < event.results.length; i++) {
@@ -147,25 +197,36 @@ mergeInto(LibraryManager.library, {
         }
         if (finalText) {
           lastFinal = finalText;
+          lastInterim = "";
+          HypaDeviceSpeechState.notify("OnSpeechLevel", "0.65");
           HypaDeviceSpeechState.notify("OnSpeechPartial", finalText);
         } else if (interim) {
+          lastInterim = interim;
+          HypaDeviceSpeechState.notify("OnSpeechLevel", "0.5");
           HypaDeviceSpeechState.notify("OnSpeechPartial", interim);
         }
       };
 
       rec.onerror = function (event) {
+        clearAudioEndTimer();
         if (recFinished || HypaDeviceSpeechState.recognizer !== rec) return;
         recFinished = true;
         HypaDeviceSpeechState.recognizer = null;
         var code = HypaDeviceSpeechState.mapError(event && event.error);
+        console.warn("Hypa Speech: error (" + (event && event.error) + " -> " + code + ")");
+        HypaDeviceSpeechState.notify("OnSpeechLevel", "0");
         HypaDeviceSpeechState.notify("OnSpeechError", code);
       };
 
       rec.onend = function () {
+        clearAudioEndTimer();
         if (recFinished || HypaDeviceSpeechState.recognizer !== rec) return;
         recFinished = true;
         HypaDeviceSpeechState.recognizer = null;
-        HypaDeviceSpeechState.notify("OnSpeechFinal", lastFinal);
+        var transcript = (lastFinal || lastInterim || "").trim();
+        console.log("Hypa Speech: ended, transcript len=" + transcript.length);
+        HypaDeviceSpeechState.notify("OnSpeechLevel", "0");
+        HypaDeviceSpeechState.notify("OnSpeechFinal", transcript);
       };
 
       rec.start();

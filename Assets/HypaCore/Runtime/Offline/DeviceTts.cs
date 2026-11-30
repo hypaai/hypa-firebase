@@ -387,6 +387,7 @@ namespace HypaCore.Offline
 
         void OnFailed(string id, string reason)
         {
+            Debug.LogWarning($"Hypa DeviceTts (Android): utterance {id} failed ({reason})");
             if (string.IsNullOrEmpty(id) || id == _activeId) ResolveActive(false, default);
         }
 
@@ -511,6 +512,7 @@ namespace HypaCore.Offline
 
         void OnFailed(string id, string reason)
         {
+            Debug.LogWarning($"Hypa DeviceTts (iOS): utterance {id} failed ({reason})");
             if (string.IsNullOrEmpty(id) || id == _activeId) ResolveActive(false, default);
         }
 
@@ -635,6 +637,7 @@ namespace HypaCore.Offline
 
         void OnFailed(string id, string reason)
         {
+            Debug.LogWarning($"Hypa DeviceTts (WebGL): utterance {id} failed ({reason})");
             if (string.IsNullOrEmpty(id) || id == _activeId) ResolveActive(false, default);
         }
 

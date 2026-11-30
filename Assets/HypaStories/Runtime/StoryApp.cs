@@ -739,7 +739,11 @@ namespace HypaStories
             _audio.SetHold(on);
             _gatherTarget = on ? 1f : 0f; // fireflies draw in: the storyteller listens
             var webInput = WebQuestionInput.Current;
-            if (on && !NetworkMonitor.Current.IsOnline && webInput != null && webInput.Supported)
+            var locale = DeviceSpeechLocale.ForLanguageCode(_story?.Language?.Code);
+            var hasOfflineVoice = DeviceSpeechRecognizer.Current.Available
+                && !string.IsNullOrEmpty(locale)
+                && DeviceSpeechRecognizer.Current.SupportsLanguage(locale);
+            if (on && !NetworkMonitor.Current.IsOnline && !hasOfflineVoice && webInput != null && webInput.Supported)
                 webInput.Show("Ask a question…", q => _ask.SubmitText(q));
             else if (!on)
                 webInput?.Hide();

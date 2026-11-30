@@ -17,7 +17,7 @@ namespace HypaStories
         // Allow the cloud tiers and the Hypa fallback to finish within the player's overall deadline.
         public int DeadlineMs = 40000;
         public int OnDeviceTimeoutMs = 6000;
-        public int OfflineOnDeviceTimeoutMs = 20000;
+        public int OfflineOnDeviceTimeoutMs = 38000;
         public string Mode => "hybrid";
 
         public RouteDecision Last { get; private set; }
