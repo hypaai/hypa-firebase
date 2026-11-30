@@ -1,11 +1,38 @@
 import { DEFAULT_CHAT_MAX_TOKENS, MAX_CHAT_CHARS, MAX_CHAT_MAX_TOKENS, MAX_CHAT_MESSAGES } from "../config";
 import { badRequest, tooLarge } from "../api/errors";
+import {
+  GEMINI_CHAT_TIERS,
+  GEMINI_FLASH_CHAT,
+  GEMINI_FLASH_LITE_CHAT,
+  GEMINI_PRO_CHAT,
+  isGeminiChatLanguageSupported,
+  type GeminiChatTier,
+} from "../api/geminiChat";
 import type { ChatMessage } from "../api/hypa";
 import type { Route } from "../api/types";
 import { optional } from "../utils/validate";
 
+function selectGeminiChatTiers(requestedModel?: string): { tiers: readonly GeminiChatTier[]; hypaModel?: string } {
+  const trimmed = requestedModel?.trim();
+  if (!trimmed || trimmed.toLowerCase() === "auto") {
+    return { tiers: GEMINI_CHAT_TIERS, hypaModel: trimmed };
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === GEMINI_FLASH_LITE_CHAT || lower === `google/${GEMINI_FLASH_LITE_CHAT}`) {
+    return { tiers: GEMINI_CHAT_TIERS, hypaModel: undefined };
+  }
+  if (lower === GEMINI_FLASH_CHAT || lower === `google/${GEMINI_FLASH_CHAT}`) {
+    return { tiers: GEMINI_CHAT_TIERS.slice(1), hypaModel: undefined };
+  }
+  if (lower === GEMINI_PRO_CHAT || lower === `google/${GEMINI_PRO_CHAT}`) {
+    return { tiers: GEMINI_CHAT_TIERS.slice(2), hypaModel: undefined };
+  }
+  // Explicit non-Gemini model (e.g. meta/...): respect it directly in Tier 5 (Hypa).
+  return { tiers: [], hypaModel: trimmed };
+}
+
 /** Chat. One request, no audio seconds. An explicit model uses provider/model format. */
-export const chat: Route = (body, hypa) => {
+export const chat: Route = (body, hypa, ctx) => {
   const system = optional(body, "system", MAX_CHAT_CHARS);
   const language = optional(body, "language", 64);
   const raw = body.messages;
@@ -29,13 +56,48 @@ export const chat: Route = (body, hypa) => {
   if (typeof maxTokens !== "number" || !Number.isInteger(maxTokens) || maxTokens < 1)
     throw badRequest("'maxTokens' must be a positive integer.");
 
+  const fullMessages = instructions ? [{ role: "system" as const, content: instructions }, ...messages] : messages;
+  const cappedMaxTokens = Math.min(maxTokens, MAX_CHAT_MAX_TOKENS);
+
   return {
     cost: { requests: 1, seconds: 0 },
     run: async () => {
+      const { tiers, hypaModel } = selectGeminiChatTiers(model);
+      const geminiAllowed = !language || isGeminiChatLanguageSupported(language);
+
+      // Tiers 2 -> 4: Vertex AI Gemini Chat (when configured and language is supported; skips Pidgin).
+      if (ctx?.geminiChat && tiers.length > 0 && geminiAllowed) {
+        for (const tier of tiers) {
+          try {
+            const res = await ctx.geminiChat.generate({
+              messages: fullMessages,
+              maxTokens: cappedMaxTokens,
+              model: tier.model,
+              timeoutMs: tier.timeoutMs,
+            });
+            const content = res.content?.trim() ?? "";
+            if (content.length > 0) {
+              return { content: res.content, text: res.content, model: res.route.model, route: res.route };
+            }
+            ctx.log?.warn("gemini chat tier returned empty text, falling back", {
+              model: tier.model,
+              language,
+            });
+          } catch (e) {
+            ctx.log?.warn("gemini chat tier failed, falling back", {
+              model: tier.model,
+              language,
+              error: e instanceof Error ? e.name : "unknown",
+            });
+          }
+        }
+      }
+
+      // Tier 5: Hypa Chat (all 8 languages, including Pidgin, and fallback for Tiers 2-4).
       const { content, route } = await hypa.chat({
-        messages: instructions ? [{ role: "system", content: instructions }, ...messages] : messages,
-        model,
-        maxTokens: Math.min(maxTokens, MAX_CHAT_MAX_TOKENS),
+        messages: fullMessages,
+        model: hypaModel,
+        maxTokens: cappedMaxTokens,
       });
       return { content, text: content, model: route.model, route };
     },

@@ -5,17 +5,17 @@ using System.Threading;
 using System.Threading.Tasks;
 using HypaCore;
 using HypaCore.Hybrid;
+using HypaCore.Offline;
 using UnityEngine;
 
 namespace HypaStories
 {
     /// <summary>
-    /// The storyteller's voice, from his mouth: every line (narration, fillers, answers) through Hypa text_to_speech, in the story's
-    /// voice for the language (<see cref="Voices"/>). Clips are cached for the session and can be prefetched, so the next line is usually
-    /// ready before it is needed. If that voice fails, the line tries the story's next voice for the language, then Hypa's Auto voice.
-    /// Auto's first pick in a language is kept for the rest of the story (<see cref="VoiceLock"/>), so the voice never changes mid-story.
-    /// Without a key (or offline) a line is "spoken" silently for about as long as it would take, so the flow and subtitles still run. <see cref="Level"/> drives the
-    /// lip sync.
+    /// The storyteller's voice, from his mouth: every line (narration, fillers, answers) through the 5-tier TTS chain:
+    /// Tiers 1–3 via the Hypa proxy (<c>/hypa/tts</c>: Gemini Flash Lite TTS → Gemini Flash TTS → Hypa TTS),
+    /// Tier 4 via strict same-language on-device OS TTS (<see cref="IDeviceTts"/>),
+    /// and Tier 5 via silent timed captions (<see cref="Silent"/>).
+    /// Clips are cached for the session and can be prefetched. <see cref="Level"/> drives the lip sync.
     /// <para>In a Story Circle (<see cref="Share"/>) a line is asked of Hypa once: the device that needs it first speaks it and puts
     /// the clip in the room (<see cref="VoiceShare"/>); the other device plays that clip, so both players hear the same voice
     /// and the same take. A device speaks a line itself only when the clip has not come in time, and then in the room's voice.</para>
@@ -38,7 +38,9 @@ namespace HypaStories
         readonly HashSet<string> _logged = new HashSet<string>();
         /// <summary>Voice locks already logged this story, so each shows once.</summary>
         readonly HashSet<string> _locked = new HashSet<string>();
-        bool _fake, _skip;
+        bool _fake, _deviceSpeaking, _skip;
+        string _deviceLocale;
+        CancellationTokenSource _devicePlayCts;
         int _playToken;
         /// <summary>The wait before a failed line is asked for again.</summary>
         const int RetryMs = 1500;
@@ -77,10 +79,24 @@ namespace HypaStories
         /// <summary>True in a circle as a guest: the story's lines are the host's, and this device plays them as they come.</summary>
         public bool ListensToRoom => _share != null && !_share.Refused && _share.IsGuest;
 
+        /// <summary>Optional test override for Tier 4 on-device TTS. When null, uses <see cref="DeviceTts.Current"/>.</summary>
+        public IDeviceTts DeviceTtsOverride { get; set; }
+
+        /// <summary>Test hooks for deterministic EditMode verification without live network.</summary>
+        public Func<bool> IsOnlineOverride { get; set; }
+        public Func<bool> TtsAvailableOverride { get; set; }
+        public Func<string, StoryLanguage, CancellationToken, Task<AudioClip>> FetchOverride { get; set; }
+        public Func<TimeSpan, CancellationToken, Task> SilentDelayOverride { get; set; }
+        public int RetryDelayMs { get; set; } = RetryMs;
+
+        IDeviceTts ActiveDeviceTts => DeviceTtsOverride ?? DeviceTts.Current;
+        bool CanUseProxy => TtsAvailable && IsOnline;
+        bool IsOnline => IsOnlineOverride != null ? IsOnlineOverride() : NetworkMonitor.Current.IsOnline;
+
         /// <summary>Loudness of whatever the storyteller is saying, 0..1.</summary>
         public float Level { get; private set; }
-        public bool IsSpeaking => _fake || (_speech != null && _speech.isPlaying);
-        public bool TtsAvailable => ForceTts ?? HypaConfig.Current.HasProxy;
+        public bool IsSpeaking => _fake || _deviceSpeaking || (_speech != null && _speech.isPlaying);
+        public bool TtsAvailable => TtsAvailableOverride != null ? TtsAvailableOverride() : ForceTts ?? HypaConfig.Current.HasProxy;
         /// <summary>For tests: stands in for the configured proxy.</summary>
         public bool? ForceTts { get; set; }
         /// <summary>For tests: how a speech reply becomes a clip (default <see cref="HypaAudioPlayer.LoadClipAsync"/>).</summary>
@@ -119,7 +135,9 @@ namespace HypaStories
 
         void Update()
         {
-            var flutter = _fake ? 0.3f + 0.5f * Mathf.Abs(Mathf.Sin(Time.time * 9.3f) * Mathf.Sin(Time.time * 5.1f + 1f)) : 0f;
+            var flutter = (_fake || _deviceSpeaking)
+                ? 0.3f + 0.5f * Mathf.Abs(Mathf.Sin(Time.time * 9.3f) * Mathf.Sin(Time.time * 5.1f + 1f))
+                : 0f;
             Level = Mathf.Max(Mathf.Min(1f, Rms(_speech) * 5f), flutter);
         }
 
@@ -151,7 +169,7 @@ namespace HypaStories
         /// </summary>
         public void Prefetch(string text, StoryLanguage language)
         {
-            if ((TtsAvailable || _share != null) && !string.IsNullOrWhiteSpace(text)) _ = Start(text, language, Use.Narration);
+            if ((CanUseProxy || _share != null) && !string.IsNullOrWhiteSpace(text)) _ = Start(text, language, Use.Narration);
         }
 
         string KeyFor(string text, StoryLanguage language, out VoiceOption[] voices)
@@ -181,9 +199,9 @@ namespace HypaStories
             // The wait for the room's clip, and asking Hypa here if it does not come, are one task, cached and started when the line is
             // first wanted (prefetched ahead). The guest's line is cancelled and asked again each time the host names the next one, so a
             // fallback that only began once a line was being played never got the chance to speak: the participant heard nothing.
-            if (receive && TtsAvailable) entry = new Cached { Received = true, Task = ReceiveOrSpeakAsync(text, language, voices, share, sk, use) };
+            if (receive && CanUseProxy) entry = new Cached { Received = true, Task = ReceiveOrSpeakAsync(text, language, voices, share, sk, use) };
             else if (receive) entry = new Cached { Received = true, Task = ReceiveAsync(share, sk) };
-            else if (!TtsAvailable) entry = new Cached { Task = Task.FromResult<AudioClip>(null) };
+            else if (!CanUseProxy) entry = new Cached { Task = Task.FromResult<AudioClip>(null) };
             else entry = new Cached { Task = SpeakAsync(text, language, voices, share, sk, use != Use.Own) };
             return _cache[key] = entry;
         }
@@ -246,7 +264,8 @@ namespace HypaStories
         }
 
         /// <summary>For the debug panel: what the storyteller is saying right now.</summary>
-        public string Speaking => _fake ? "silent line (no audio)"
+        public string Speaking => _deviceSpeaking ? $"device voice ({_deviceLocale})"
+            : _fake ? "silent line (no audio)"
             : _speech != null && _speech.isPlaying && _speech.clip != null ? $"clip {_speech.time:0.0} / {_speech.clip.length:0.0}s" : "quiet";
 
         /// <summary>
@@ -353,7 +372,21 @@ namespace HypaStories
         }
 
         /// <summary>A line with no audio, "spoken" for about as long as it would take to say.</summary>
-        public static SpeechLine Silent(string text) => new SpeechLine { Text = text, Seconds = 0.25f + text.Length * 0.028f };
+        public static SpeechLine Silent(string text) => new SpeechLine { Text = text, Seconds = 0.25f + (text?.Length ?? 0) * 0.028f };
+
+        /// <summary>Builds a Tier 4 (strict same-language on-device TTS) or Tier 5 (silent captions) fallback line.</summary>
+        SpeechLine FallbackLine(string text, StoryLanguage language)
+        {
+            var line = Silent(text ?? "");
+            var locale = DeviceTtsLocale.ForLanguageCode(language?.Code);
+            var device = ActiveDeviceTts;
+            if (device != null && device.Available && !string.IsNullOrEmpty(locale) && device.SupportsLanguage(locale))
+                line.DeviceLocale = locale;
+            return line;
+        }
+
+        Task<AudioClip> FetchLineAsync(string text, StoryLanguage language, Use use, CancellationToken ct)
+            => FetchOverride != null ? FetchOverride(text, language, ct) : AcquireAsync(text, language, use, ct);
 
         /// <summary>A line this device says on its own account (a filler, its player's answer, "Now, where was I…"): spoken here, and shared.</summary>
         public Task<SpeechLine> PrepareAsync(string text, StoryLanguage language, CancellationToken ct) => PrepareCoreAsync(text, language, ct, Use.Own);
@@ -368,25 +401,40 @@ namespace HypaStories
 
         async Task<SpeechLine> PrepareCoreAsync(string text, StoryLanguage language, CancellationToken ct, Use use)
         {
-            if (!TtsAvailable && _share == null) return Silent(text);
-            try { return LineOf(text, await AcquireAsync(text, language, use, ct)); }
+            ct.ThrowIfCancellationRequested();
+            if (!CanUseProxy && _share == null) return FallbackLine(text, language);
+            try
+            {
+                var clip = await FetchLineAsync(text, language, use, ct);
+                return clip != null ? LineOf(text, clip) : FallbackLine(text, language);
+            }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception first)
             {
-                if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} line failed ({first.GetBaseException().Message}); retrying in {RetryMs / 1000f:0.0}s");
-                // once more (a failed fetch isn't kept in the cache, so this asks again) before the line plays silently; after a
+                if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} line failed ({first.GetBaseException().Message}); retrying in {RetryDelayMs / 1000f:0.0}s");
+                // once more (a failed fetch isn't kept in the cache, so this asks again) before falling back to Tier 4/5; after a
                 // pause, since an instant retry of a busy or rate-limited service fails the same way
                 try
                 {
-                    await Delay(RetryMs, ct);
-                    var clip = await AcquireAsync(text, language, use, ct);
+                    if (RetryDelayMs > 0) await Delay(RetryDelayMs, ct);
+                    var clip = await FetchLineAsync(text, language, use, ct);
                     if (clip != null) return LineOf(text, clip);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception e) { first = e; }
-                Warn($"no voice could speak this {language.HypaLabel} line, it plays silently: {first.Message}");
-                if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} line SILENT after retry: {first.GetBaseException().Message}");
-                return Silent(text);
+
+                var fallback = FallbackLine(text, language);
+                if (!string.IsNullOrEmpty(fallback.DeviceLocale))
+                {
+                    Warn($"cloud voice failed for {language.HypaLabel} ({first.Message}); using on-device {fallback.DeviceLocale} voice.");
+                    if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} line DEVICE TTS ({fallback.DeviceLocale}) after retry");
+                }
+                else
+                {
+                    Warn($"no voice could speak this {language.HypaLabel} line, it plays silently: {first.Message}");
+                    if (HypaTrace.Enabled) HypaTrace.Add("voice", $"{language.Code} line SILENT after retry: {first.GetBaseException().Message}");
+                }
+                return fallback;
             }
         }
 
@@ -399,7 +447,7 @@ namespace HypaStories
         async Task<AudioClip> AcquireAsync(string text, StoryLanguage language, Use use, CancellationToken ct)
         {
             var entry = Start(text, language, use);
-            if (!entry.Received || TtsAvailable) return await WithCancellation(entry.Task, ct); // the fallback is in the task itself
+            if (!entry.Received || CanUseProxy) return await WithCancellation(entry.Task, ct); // the fallback is in the task itself
             // no Hypa here (no proxy): only the room's clip can be played, and a line it never sends plays silently
             try
             {
@@ -431,26 +479,96 @@ namespace HypaStories
 
         public async Task PlayAsync(SpeechLine line, Action<double> onStart, CancellationToken ct)
         {
+            if (line == null) return;
+            ct.ThrowIfCancellationRequested();
+
             var token = ++_playToken;
             _skip = false;
-            if (line.Clip != null) { _speech.clip = line.Clip; _speech.volume = 1f; if (HypaTrace.Enabled) LogVoice(line.Clip.length); _speech.Play(); }
-            else { _fake = true; if (HypaTrace.Enabled) Debug.Log("Hypa Stories: voice line has no clip, so it plays silently."); }
-            onStart?.Invoke(Time.realtimeSinceStartupAsDouble * 1000.0);
-            var end = Time.realtimeSinceStartup + (line.Clip != null ? line.Clip.length + 0.5f : line.Seconds);
+            var onStartFired = false;
+
+            // Tier 1-3: cloud AudioClip playback.
+            if (line.Clip != null && _speech != null)
+            {
+                _speech.clip = line.Clip;
+                _speech.volume = 1f;
+                if (HypaTrace.Enabled) LogVoice(line.Clip.length);
+                _speech.Play();
+                onStart?.Invoke(Time.realtimeSinceStartupAsDouble * 1000.0);
+                var clipEnd = Time.realtimeSinceStartup + line.Clip.length + 0.5f;
+                try
+                {
+                    while (token == _playToken && !_skip && Time.realtimeSinceStartup < clipEnd && _speech.isPlaying)
+                        await HypaAsync.NextFrame(ct);
+                }
+                finally
+                {
+                    if (token == _playToken && _speech != null && _speech.isPlaying) _speech.Stop();
+                }
+                return;
+            }
+
+            // Tier 4: strict same-language on-device OS TTS.
+            if (!string.IsNullOrEmpty(line.DeviceLocale))
+            {
+                var device = ActiveDeviceTts;
+                if (device != null && device.Available && device.SupportsLanguage(line.DeviceLocale))
+                {
+                    var playCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _life.Token);
+                    _devicePlayCts = playCts;
+                    _deviceSpeaking = true;
+                    _deviceLocale = line.DeviceLocale;
+                    var fellThroughToSilent = false;
+                    try
+                    {
+                        onStartFired = true;
+                        onStart?.Invoke(Time.realtimeSinceStartupAsDouble * 1000.0);
+                        await device.SpeakAsync(line.Text ?? "", line.DeviceLocale, playCts.Token);
+                        return;
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested && !_life.IsCancellationRequested)
+                    {
+                        // Stopped via SkipCurrent() or StopAll().
+                        return;
+                    }
+                    catch (Exception e) when (!(e is OperationCanceledException))
+                    {
+                        Warn($"on-device {line.DeviceLocale} voice failed ({e.Message}); continuing silently.");
+                        fellThroughToSilent = true;
+                    }
+                    finally
+                    {
+                        if (token == _playToken)
+                        {
+                            _deviceSpeaking = false;
+                            _deviceLocale = null;
+                            if (ReferenceEquals(_devicePlayCts, playCts)) _devicePlayCts = null;
+                        }
+                        playCts.Dispose();
+                    }
+                    if (!fellThroughToSilent || token != _playToken || _skip) return;
+                }
+            }
+
+            // Tier 5: silent caption timing.
+            _fake = true;
+            if (!onStartFired) onStart?.Invoke(Time.realtimeSinceStartupAsDouble * 1000.0);
+            var seconds = line.Seconds > 0f ? line.Seconds : Silent(line.Text ?? "").Seconds;
             try
             {
-                while (token == _playToken && !_skip && Time.realtimeSinceStartup < end && (line.Clip == null || _speech.isPlaying))
+                if (SilentDelayOverride != null)
                 {
-                    await HypaAsync.NextFrame(ct);
+                    await SilentDelayOverride(TimeSpan.FromSeconds(seconds), ct);
+                }
+                else
+                {
+                    var end = Time.realtimeSinceStartup + seconds;
+                    while (token == _playToken && !_skip && Time.realtimeSinceStartup < end)
+                        await HypaAsync.NextFrame(ct);
                 }
             }
             finally
             {
-                if (token == _playToken)
-                {
-                    _fake = false;
-                    if (_speech.isPlaying) _speech.Stop();
-                }
+                if (token == _playToken) _fake = false;
             }
         }
 
@@ -478,17 +596,36 @@ namespace HypaStories
 #endif
         }
 
-        public void SkipCurrent() => _skip = true;
+        public void SkipCurrent()
+        {
+            _skip = true;
+            var cts = _devicePlayCts;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            if (_deviceSpeaking) ActiveDeviceTts?.Stop();
+        }
 
         public void StopAll()
         {
             _playToken++;
             _fake = false;
+            _deviceSpeaking = false;
+            _deviceLocale = null;
+            var cts = _devicePlayCts;
+            _devicePlayCts = null;
+            if (cts != null)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            ActiveDeviceTts?.Stop();
             if (_speech != null) _speech.Stop();
         }
 
         void OnDestroy()
         {
+            StopAll();
             _life.Cancel();
             _life.Dispose();
         }

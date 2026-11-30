@@ -141,6 +141,20 @@ On an iPhone with Apple Intelligence, answers come from Apple's on-device model;
 - On the web, the on-device model status is shown on Home, and the help card has a section on on-device AI.
 - Details: [web-bridge.md](web-bridge.md).
 
+## G12 (HYP-207): Offline mode
+
+- **WebGL speech responses**: The Stories proxy client preserves Unity's synchronization context for transcription and narration, using the same WebGL setting as the HYP-199 speech client.
+- **Local WebGL answers**: The Firebase bridge skips Remote Config and reports Cloud Gemini as unavailable in emulator mode so the story router can fall back promptly.
+
+- **Offline questions (`DeviceSpeechRecognizer.cs`, `WebQuestionInput.cs`, `HybridListener.cs`, native plugins)**: Android `SpeechRecognizer` (`EXTRA_PREFER_OFFLINE`, `<queries>` in `AndroidManifest.xml`, voice recognition for supported story languages), iOS `SFSpeechRecognizer` (`requiresOnDeviceRecognition = YES`, `HypaIosSpeechPostProcess.cs`), WebGL campfire-styled HTML overlay text box (`HypaWebQuestionInput.jslib`), and Quest suggested-question fallback.
+- **Offline answer speech (`DeviceTts.cs`, `OfflineAnswerSpeech.cs`, `PlayerView.cs`, native/web plugins)**: Android `TextToSpeech` (`HypaDeviceTts.java`, `TTS_SERVICE` `<queries>`), iOS `AVSpeechSynthesizer` (`HypaDeviceTts.mm`), Web `window.speechSynthesis` preferring `localService === true` voices (`HypaDeviceTts.jslib`), and `"Answering · Device voice"` label in `PlayerView`.
+- **Connectivity monitor (`NetworkMonitor.cs`, `StoryApp.cs`)**: `INetworkMonitor` + `UnityNetworkMonitor` (with WebGL `online`/`offline` bridge).
+- **Speech fallback** routes a rejected cloud transcription to on-device recognition when the story language is supported. WebGL retains typed and suggested questions. Opening or replaying a story resets the voice selection and the cloud retry delay.
+- **WebGL offline startup** warms the same versioned cache used by the service worker on the first visit. Chrome's on-device model uses a cached local bridge independent of the Firebase SDK. The service worker normalizes compressed build assets and skips `/hypa/**` and Firebase APIs.
+- **WebGL authentication and answer recovery** packages the Firebase SDK with the game, retries invalid anonymous emulator sessions once, and falls back to saved answers when the answer deadline expires. Chrome model availability and streaming have time limits.
+- **WebGL CI** bundles Firebase on the GitHub runner before artifact upload or Hosting deploy, using the locked dependencies in `tools/web`. Local Unity builds still bundle Firebase during postprocessing.
+- **Tests**: EditMode tests across `OfflineQuestionsTests`, `DeviceTtsTests`, `OfflineUiTests`, and `HypaProxyClientTests`.
+
 ## G10 (HYP-205): the old woman talks back
 
 An open voice conversation with the old woman in the hut. Code in `Assets/HypaStories/Runtime/Talk/`, the hut's side in `Runtime/World/HutVisit.Talk.cs`, the panel in `Runtime/Ui/TalkView.cs`.

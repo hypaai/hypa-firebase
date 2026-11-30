@@ -49,6 +49,9 @@ jobs:
           gcloud storage cp -r gs://hypa-firebase-restricted-media/HypaStories/Local gs://hypa-firebase-restricted-media/HypaStories/Local.meta Assets/HypaStories/
           test -f Assets/HypaStories/Local/Models/storyteller.glb || { echo "::error::the storyteller model was not fetched"; exit 1; }
           git status --porcelain | grep . && { echo "::error::fetching the media changed tracked files"; exit 1; } || true
+      - name: Get the runner user for GameCI output
+        id: runner-user
+        run: echo "owner=$(id -u):$(id -g)" >> "$GITHUB_OUTPUT"
       - uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -57,7 +60,17 @@ jobs:
         with:
           targetPlatform: WebGL
           buildMethod: HypaCore.EditorTools.HypaBuild.FromCommandLine
-          customParameters: -hypaTarget web
+          customParameters: -hypaTarget web -hypaDeferFirebaseBundle
+          chownFilesTo: ${{ steps.runner-user.outputs.owner }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.12.0'
+          cache: npm
+          cache-dependency-path: tools/web/package-lock.json
+      - name: Bundle Firebase for WebGL
+        run: |
+          npm --prefix tools/web ci
+          npm --prefix tools/web run build
       - uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}

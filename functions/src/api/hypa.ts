@@ -1,4 +1,4 @@
-import { CHAT_FALLBACK_MODELS, MAX_INLINE_AUDIO_BYTES, TIMEOUT_MS } from "../config";
+import { CHAT_FALLBACK_MODELS, CHAT_TIER_TIMEOUT_MS, MAX_INLINE_AUDIO_BYTES, TIMEOUT_MS } from "../config";
 import { jsonPayloads } from "../utils/sse";
 import {
   badRequest,
@@ -100,6 +100,7 @@ export class HypaHttpClient implements HypaApi {
     private readonly opts: {
       baseUrl: string;
       apiKey: () => string;
+      defaultChatModel?: string;
       fetchImpl?: typeof fetch;
     },
   ) {}
@@ -235,19 +236,24 @@ export class HypaHttpClient implements HypaApi {
     return { translation, language: str(o.language), route: { provider: str(o.provider), model: str(o.model) } };
   }
 
-  /** Auto tries Hypa VR's model order with one deadline for the entire question. */
+  /** Auto tries Hypa VR's model order with a bounded per-model timeout inside the Hypa chat tier budget. */
   async chat(i: Parameters<HypaApi["chat"]>[0]) {
     const model = modelOrAuto(i.model);
-    const signal = AbortSignal.timeout(TIMEOUT_MS.chat);
-    if (model !== "auto") return this.chatWithModel(i, model, signal);
+    const totalBudgetMs = CHAT_TIER_TIMEOUT_MS.hypa;
+    const selected = model === "auto" ? this.opts.defaultChatModel : model;
+    if (selected) return this.chatWithModel(i, selected, AbortSignal.timeout(totalBudgetMs));
 
+    const deadlineAt = Date.now() + totalBudgetMs;
     let failure: ProxyError | undefined;
     for (const candidate of CHAT_FALLBACK_MODELS) {
-      if (signal.aborted) throw timeoutError();
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) throw timeoutError();
+      const attemptMs = Math.min(CHAT_TIER_TIMEOUT_MS.hypaPerModel, remainingMs);
+      const signal = AbortSignal.timeout(attemptMs);
       try {
         return await this.chatWithModel(i, candidate, signal);
       } catch (e) {
-        if (signal.aborted) throw timeoutError();
+        if (Date.now() >= deadlineAt) throw timeoutError();
         if (
           !(e instanceof ProxyError) ||
           e.code !== "upstream" ||

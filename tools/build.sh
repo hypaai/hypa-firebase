@@ -73,6 +73,10 @@ if [ "$skip_unity" = 0 ]; then
     if [ -z "$unity" ] && [ -x "$c" ]; then unity=$c; fi
   done
   [ -n "$unity" ] || { echo "Unity $ver not found; set UNITY=/path/to/Unity" >&2; exit 1; }
+  if [ "$target" = web ]; then
+    if [ -f tools/web/package-lock.json ]; then npm --prefix tools/web ci
+    else npm --prefix tools/web install; fi
+  fi
   mkdir -p Logs
   log="Logs/build-$target.log"
   : > "$log" # A previous successful build must not mask a failure on this run.

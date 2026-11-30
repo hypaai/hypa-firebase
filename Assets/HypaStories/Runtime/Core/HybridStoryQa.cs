@@ -14,7 +14,10 @@ namespace HypaStories
     public sealed class HybridStoryQa : IStoryQa
     {
         const int CloudMaxTokens = 30000, HypaMaxTokens = 1024;
-        public int DeadlineMs = 12000;
+        // Allow the cloud tiers and the Hypa fallback to finish within the player's overall deadline.
+        public int DeadlineMs = 40000;
+        public int OnDeviceTimeoutMs = 6000;
+        public int OfflineOnDeviceTimeoutMs = 38000;
         public string Mode => "hybrid";
 
         public RouteDecision Last { get; private set; }
@@ -37,7 +40,7 @@ namespace HypaStories
         {
             _services = services ?? (() => HybridServices.Current);
             _makeProxy = proxy ?? (() => HypaProxyClient.FromConfig());
-            _online = online ?? (() => NetworkStatus.Online);
+            _online = online ?? (() => HypaCore.Offline.NetworkMonitor.Current.IsOnline && NetworkStatus.Online);
             _unreachable = unreachable ?? (() => NetworkStatus.MarkUnreachable());
             _mode = mode ?? (() => HypaSettings.AiMode);
             _share = shareStats ?? (() => HypaSettings.ShareRouteStats);
@@ -68,13 +71,14 @@ namespace HypaStories
             var tried = new HashSet<string>();
 
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            using (var stopDeadline = new CancellationTokenSource())
             {
-                deadline.CancelAfter(DeadlineMs);
+                _ = CancelAfterWebSafe(deadline, DeadlineMs, stopDeadline.Token);
                 void Say(string text, int i, bool last)
                 {
                     if (said == 0)
                     {
-                        deadline.CancelAfter(Timeout.Infinite);
+                        stopDeadline.Cancel();
                         Last = route with { LatencyMs = (int)(_clockMs() - started) };
                         Routed?.Invoke(Last);
                     }
@@ -85,48 +89,99 @@ namespace HypaStories
                 while (true)
                 {
                     tried.Add(Key(route));
-                    try
+                    var isDevice = OnTheDevice(route);
+                    var deviceTimeoutMs = ctx.Online ? OnDeviceTimeoutMs : OfflineOnDeviceTimeoutMs;
+                    using (var tierCts = isDevice ? CancellationTokenSource.CreateLinkedTokenSource(deadline.Token) : null)
+                    using (var stopTier = isDevice ? new CancellationTokenSource() : null)
                     {
-                        await Run(route, req, title, lang, ask, ctx, svc, Say, deadline.Token);
-                        Log(svc, route, lang, from, true, started);
-                        return;
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                    catch (OperationCanceledException) when (said == 0)
-                    {
-                        Log(svc, route, lang, from, false, started);
-                        throw new TimeoutException($"no answer within {DeadlineMs / 1000} s ({route.Chip()})");
-                    }
-                    catch (Exception e) when (said > 0)
-                    {
-                        Debug.LogWarning($"Hypa Stories: {route.Chip()} stopped mid-answer ({e.Message}).");
-                        Log(svc, route, lang, from, true, started);
-                        return;
-                    }
-                    catch (Exception e)
-                    {
-                        if (NetworkStatus.IsNetworkError(e)) { _unreachable(); ctx.Online = false; }
-                        var next = Next(route, ctx, e, lang.Name, tried);
-                        Debug.LogWarning($"Hypa Stories: {route.Chip()} couldn't answer ({e.Message}); {(next == null ? "no other way to answer" : "trying " + next.Chip())}.");
-                        if (next == null)
+                        if (isDevice) _ = CancelAfterWebSafe(tierCts, Math.Min(deviceTimeoutMs, DeadlineMs), stopTier.Token);
+                        var runToken = isDevice ? tierCts.Token : deadline.Token;
+                        try
                         {
-                            Log(svc, route, lang, from, false, started);
-                            throw;
+                            await Run(route, req, title, lang, ask, ctx, svc, (t, i, last) =>
+                            {
+                                if (said == 0) stopTier?.Cancel();
+                                Say(t, i, last);
+                            }, runToken);
+                            Log(svc, route, lang, from, true, started);
+                            return;
                         }
-                        from ??= route.Route;
-                        route = next;
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                        catch (OperationCanceledException) when (isDevice && said == 0 && !deadline.IsCancellationRequested)
+                        {
+                            var timeoutEx = new TimeoutException($"on-device model timed out after {deviceTimeoutMs / 1000} s");
+                            var next = Next(route, ctx, timeoutEx, lang.Name, tried, ask.NeedsTools, lang.Code);
+                            Debug.LogWarning($"Hypa Stories: {route.Chip()} couldn't answer ({timeoutEx.Message}); {(next == null ? "no other way to answer" : "trying " + next.Chip())}.");
+                            if (next == null)
+                            {
+                                Log(svc, route, lang, from, false, started);
+                                throw timeoutEx;
+                            }
+                            from ??= route.Route;
+                            route = next;
+                        }
+                        catch (OperationCanceledException) when (said == 0)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            Debug.LogWarning($"Hypa Stories: no answer within {DeadlineMs / 1000} s ({route.Chip()}); using saved answers.");
+                            from ??= route.Route;
+                            route = new RouteDecision(Route.Offline, HybridRouter.SavedAnswers, "The answer took too long", 0);
+                            await Run(route, req, title, lang, ask, ctx, svc, Say, ct);
+                            Log(svc, route, lang, from, true, started);
+                            return;
+                        }
+                        catch (Exception e) when (said > 0)
+                        {
+                            Debug.LogWarning($"Hypa Stories: {route.Chip()} stopped mid-answer ({e.Message}).");
+                            Log(svc, route, lang, from, true, started);
+                            return;
+                        }
+                        catch (Exception e)
+                        {
+                            if (NetworkStatus.IsNetworkError(e)) { _unreachable(); ctx.Online = false; }
+                            var next = Next(route, ctx, e, lang.Name, tried, ask.NeedsTools, lang.Code);
+                            Debug.LogWarning($"Hypa Stories: {route.Chip()} couldn't answer ({e.Message}); {(next == null ? "no other way to answer" : "trying " + next.Chip())}.");
+                            if (next == null)
+                            {
+                                Log(svc, route, lang, from, false, started);
+                                throw;
+                            }
+                            from ??= route.Route;
+                            route = next;
+                        }
+                        finally
+                        {
+                            stopTier?.Cancel();
+                        }
                     }
                 }
             }
         }
 
+        /// <summary>
+        /// WebGL-safe replacement for <see cref="CancellationTokenSource.CancelAfter(int)"/> (which relies on
+        /// <c>System.Threading.Timer</c> and does not fire in single-threaded Unity WebGL).
+        /// </summary>
+        static async Task CancelAfterWebSafe(CancellationTokenSource target, int ms, CancellationToken stop)
+        {
+            if (ms <= 0 || ms == Timeout.Infinite) return;
+            try
+            {
+                await HypaAsync.Delay(ms, stop);
+                if (!stop.IsCancellationRequested) target.Cancel();
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+        }
+
         static string Key(RouteDecision d) => OnTheDevice(d) ? "device" : d.Route + "/" + d.Model;
         static bool OnTheDevice(RouteDecision d) => d.Route == Route.OnDevice || (d.Route == Route.Offline && d.Model == HybridRouter.OnDevice);
 
-        public static RouteDecision Next(RouteDecision failed, RouteContext ctx, Exception error, string languageName = null, ICollection<string> tried = null)
+        public static RouteDecision Next(RouteDecision failed, RouteContext ctx, Exception error, string languageName = null, ICollection<string> tried = null, bool needsTools = false, string languageCode = null)
         {
             var online = ctx.Online && ctx.Mode != AiMode.OnDeviceOnly;
-            var device = ctx.Mode != AiMode.CloudOnly && ctx.OnDeviceReady;
+            var deviceLang = string.IsNullOrEmpty(languageCode) || ctx.OnDeviceLangs.Contains(languageCode.Trim().ToLowerInvariant());
+            var device = ctx.Mode != AiMode.CloudOnly && ctx.OnDeviceReady && deviceLang;
             var cloud = online ? new RouteDecision(Route.CloudGemini, HybridRouter.Cloud,
                 failed.Route == Route.Hypa ? "Hypa couldn't answer, so Gemini did"
                 : error is WrongLanguageException ? "The device answered in the wrong language"
@@ -134,14 +189,14 @@ namespace HypaStories
             var hypa = online ? new RouteDecision(Route.Hypa, languageName ?? "Hypa",
                 failed.Route == Route.CloudGemini ? "Gemini couldn't answer, so Hypa did" : "Neither the device nor Gemini could answer, so Hypa did", 0) : null;
             var onDevice = !device ? null
-                : ctx.Online ? new RouteDecision(Route.OnDevice, ctx.OnDeviceName, "Gemini couldn't answer, so the device did", 0)
+                : ctx.Online ? new RouteDecision(Route.OnDevice, ctx.OnDeviceName, "Cloud couldn't answer, so the device did", 0)
                 : new RouteDecision(Route.Offline, HybridRouter.OnDevice, "Offline, so the model on this device answers", 0);
             var saved = new RouteDecision(Route.Offline, HybridRouter.SavedAnswers, ctx.Online ? "Nothing else could answer" : "Offline, and no model on this device", 0);
 
             RouteDecision[] order;
-            if (failed.Route == Route.Hypa) order = new[] { cloud, onDevice, saved };
-            else if (OnTheDevice(failed)) order = new[] { cloud, hypa, saved };
-            else if (failed.Route == Route.CloudGemini) order = new[] { onDevice, hypa, saved };
+            if (failed.Route == Route.Hypa) order = new[] { onDevice, saved };
+            else if (OnTheDevice(failed)) order = new[] { cloud, saved };
+            else if (failed.Route == Route.CloudGemini) order = needsTools ? new[] { hypa, onDevice, saved } : new[] { onDevice, saved };
             else return null;
             tried ??= new HashSet<string> { Key(failed) };
             foreach (var next in order)
@@ -165,20 +220,18 @@ namespace HypaStories
             {
                 case Route.CloudGemini:
                 {
-                    var prompt = StoryPrompt.Build(req, title, CloudMaxTokens, ctx.HypaLangs.Contains(lang.Code));
-                    if (ask.NeedsTools) Speak(await svc.Cloud.GenerateAsync(prompt.Text, Tools(), ct), say, null);
-                    else await Stream(svc.Cloud.StreamAsync(prompt.Text, ct), say, null, null, ct);
+                    if (ask.NeedsTools)
+                    {
+                        var prompt = StoryPrompt.Build(req, title, CloudMaxTokens, ctx.HypaLangs.Contains(lang.Code));
+                        Speak(await svc.Cloud.GenerateAsync(prompt.Text, Tools(), ct), say, null);
+                        return;
+                    }
+                    await AskProxyAsync(req, title, lang, say, ct);
                     return;
                 }
                 case Route.Hypa:
                 {
-                    var prompt = StoryPrompt.Build(req, title, CloudMaxTokens);
-                    var reply = await Proxy().ChatAsync(new ChatRequest
-                    {
-                        messages = new[] { new ChatMessage { role = "system", content = prompt.System }, new ChatMessage { role = "user", content = prompt.User } },
-                        maxTokens = HypaMaxTokens,
-                    }, ct);
-                    Speak(reply?.content, say, null);
+                    await AskProxyAsync(req, title, lang, say, ct);
                     return;
                 }
                 default:
@@ -188,6 +241,18 @@ namespace HypaStories
                     return;
                 }
             }
+        }
+
+        async Task AskProxyAsync(QaRequest req, string title, StoryLanguage lang, Action<string, int, bool> say, CancellationToken ct)
+        {
+            var prompt = StoryPrompt.Build(req, title, CloudMaxTokens);
+            var reply = await Proxy().ChatAsync(new ChatRequest
+            {
+                messages = new[] { new ChatMessage { role = "system", content = prompt.System }, new ChatMessage { role = "user", content = prompt.User } },
+                language = lang.HypaLabel,
+                maxTokens = HypaMaxTokens,
+            }, ct);
+            Speak(reply?.content, say, null);
         }
 
         static async Task Stream(IAsyncEnumerable<string> chunks, Action<string, int, bool> say, Func<string, bool> accept, string tail, CancellationToken ct)

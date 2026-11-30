@@ -38,7 +38,9 @@ namespace HypaStories
         readonly List<KitButton> _suggestions = new List<KitButton>();
         readonly Action<string> _pick;
         readonly Action _tryHypa, _askTap;
-        bool _asking, _translateOpen, _offer;
+        bool _asking, _translateOpen, _offer, _deviceVoice;
+        AskState _askState;
+        string _askStateText = "";
         string _cornerLabel;
         StoryInfo _story;
         StoryLanguage _lang;
@@ -347,15 +349,28 @@ namespace HypaStories
 
         // ---------- IAskView ----------
 
+        public const string AnsweringDeviceVoiceLabel = "Answering · Device voice";
+
+        /// <summary>True while an offline answer is spoken by the device's built-in TTS voice.</summary>
+        public void SetDeviceVoice(bool active)
+        {
+            _deviceVoice = active;
+            if (_askState == AskState.Answering)
+                _state.text = _deviceVoice ? AnsweringDeviceVoiceLabel : _askStateText;
+        }
+
         public void SetState(AskState state, string text)
         {
+            _askState = state;
+            _askStateText = text ?? "";
+            if (state == AskState.Idle) _deviceVoice = false;
             var asking = state != AskState.Idle;
             if (asking && Body != null) SetHidden(false); // a question: the Q&A shows
             _asking = asking;
             _lines.gameObject.SetActive(!asking && !_translateOpen);
             _qa.gameObject.SetActive(asking);
             _tryOffer?.gameObject.SetActive(!asking && !_translateOpen && _offer);
-            _state.text = text ?? "";
+            _state.text = state == AskState.Answering && _deviceVoice ? AnsweringDeviceVoiceLabel : _askStateText;
             var listening = state == AskState.Listening || state == AskState.Interrupt;
             _level.gameObject.SetActive(state == AskState.Listening);
             var qs = listening ? _asks : new string[0];

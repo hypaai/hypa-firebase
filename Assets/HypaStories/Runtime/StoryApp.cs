@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using HypaCore;
 using HypaCore.Hybrid;
+using HypaCore.Offline;
 using UnityEngine;
 
 namespace HypaStories
@@ -55,6 +56,8 @@ namespace HypaStories
         StoryAudio _audio;
         StoryVoice _voice;
         MicListener _mic;
+        OfflineAnswerSpeech _answerSpeech;
+        HybridListener _hybridListener;
         SplashView _splash;
         StoryListView _list;
         PlayerView _player;
@@ -214,7 +217,7 @@ namespace HypaStories
             _voice = gameObject.AddComponent<StoryVoice>();
             _voice.Init(_camp.Teller.Mouth);
             _audio = gameObject.AddComponent<StoryAudio>();
-            _audio.Init(assets, _camp.Fire.Root, () => _voice.IsSpeaking || (_hut != null && _hut.DuckAmbience));
+            _audio.Init(assets, _camp.Fire.Root, () => _voice.IsSpeaking || (_answerSpeech != null && _answerSpeech.IsSpeaking) || (_hut != null && _hut.DuckAmbience));
             _mic = gameObject.AddComponent<MicListener>();
             _story = new StoryPlayer(_voice);
             _story.Thunder += _audio.Thunder;
@@ -242,10 +245,14 @@ namespace HypaStories
             // stream-until-Done mode gave only silence there
             _tryFlow.LiveText = false;
             _try = new TryHypaView(_player.Body, _tryFlow, CloseTry);
-            var qa = new HybridStoryQa();
+            bool CanReachCloud() => NetworkMonitor.Current.IsOnline && NetworkStatus.Online && !(HybridServices.Current.Auth is FakeAuth);
+            _voice.IsOnlineOverride = CanReachCloud;
+            _hybridListener = new HybridListener(_mic, DeviceSpeechRecognizer.Current, CanReachCloud, WebQuestionInput.Current);
+            _answerSpeech = new OfflineAnswerSpeech(_voice, DeviceTts.Current, () => !CanReachCloud(), _player.SetDeviceVoice);
+            var qa = new HybridStoryQa(online: CanReachCloud);
             qa.Routed += r => Debug.Log($"Hypa Stories answered: {r.Chip()} ({r.Reason})");
             qa.Notice += text => { if (_ask.State == AskState.Thinking) _player.SetState(AskState.Thinking, text); };
-            _ask = new AskFlow(_story, _voice, _mic, qa, _player, () => _story.Language, OnAsking);
+            _ask = new AskFlow(_story, _answerSpeech, _hybridListener, qa, _player, () => _story.Language, OnAsking);
             _ask.Logged += e => Debug.Log("Hypa Stories " + e);
             _ask.Sentence += (i, text, last) => _circle?.OnLocalSentence(i, text, last);
             _ask.Ended += () => _circle?.OnLocalAskEnded();
@@ -724,6 +731,7 @@ namespace HypaStories
             _endNoted = false;
             _player.SetTryOffer(false);
             MicListener.RequestPermission();
+            DeviceSpeechRecognizer.WarmLanguage(_lang.Code, installIfDownloadable: NetworkMonitor.Current.IsOnline);
             var ready = _story.PrepareAsync(_cts.Token);
             for (var c = 0; c < _list.Count; c++) { var k = c; Run(0f, 0.9f, u => _list.SetReveal(k, 1f - u), In); }
             Run(0f, 0.8f, u => _list.Chrome.Set(1f - u), In);
@@ -839,6 +847,15 @@ namespace HypaStories
         {
             _audio.SetHold(on);
             _gatherTarget = on ? 1f : 0f; // fireflies draw in: the storyteller listens
+            var webInput = WebQuestionInput.Current;
+            var locale = DeviceSpeechLocale.ForLanguageCode(_story?.Language?.Code);
+            var hasOfflineVoice = DeviceSpeechRecognizer.Current.Available
+                && !string.IsNullOrEmpty(locale)
+                && DeviceSpeechRecognizer.Current.SupportsLanguage(locale);
+            if (on && !NetworkMonitor.Current.IsOnline && !hasOfflineVoice && webInput != null && webInput.Supported)
+                webInput.Show("Ask a question…", q => _ask.SubmitText(q));
+            else if (!on)
+                webInput?.Hide();
         }
 
         // ---------- Try Hypa ----------
@@ -1654,6 +1671,7 @@ namespace HypaStories
 
         void OnDestroy()
         {
+            WebQuestionInput.Current?.Hide();
             StopSync();
             Places.Leaving -= OnLeavingPlace;
             Places.Arrived -= OnArrivedPlace;

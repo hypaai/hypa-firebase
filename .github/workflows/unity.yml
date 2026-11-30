@@ -30,6 +30,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+      - name: Get the runner user for GameCI output
+        id: runner-user
+        run: echo "owner=$(id -u):$(id -g)" >> "$GITHUB_OUTPUT"
       - uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
@@ -38,7 +41,17 @@ jobs:
         with:
           targetPlatform: WebGL
           buildMethod: HypaCore.EditorTools.HypaBuild.FromCommandLine
-          customParameters: -hypaTarget web
+          customParameters: -hypaTarget web -hypaDeferFirebaseBundle
+          chownFilesTo: ${{ steps.runner-user.outputs.owner }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.12.0'
+          cache: npm
+          cache-dependency-path: tools/web/package-lock.json
+      - name: Bundle Firebase for WebGL
+        run: |
+          npm --prefix tools/web ci
+          npm --prefix tools/web run build
       - uses: actions/upload-artifact@v4
         with:
           name: web-build

@@ -173,21 +173,47 @@ namespace HypaCore.Hybrid
         /// <summary>Seconds to wait before trying again (quota), or null.</summary>
         public int? RetryAfterSeconds => Details?.retryAfterSeconds;
 
+        /// <summary>Converts this proxy failure to a <see cref="HypaException"/> so callers using <see cref="HypaErrorKind"/> handle it uniformly.</summary>
         public HypaException ToHypaException()
         {
             HypaErrorKind kind;
             switch (Code)
             {
                 case ProxyApi.ErrorUnauthenticated:
-                case ProxyApi.ErrorAppCheck: kind = HypaErrorKind.Unauthorized; break;
-                case ProxyApi.ErrorQuota: kind = HypaErrorKind.RateLimited; break;
+                case ProxyApi.ErrorAppCheck:
+                    kind = HypaErrorKind.Unauthorized;
+                    break;
+                case ProxyApi.ErrorQuota:
+                    kind = Details?.scope == "provider_balance" ? HypaErrorKind.InsufficientBalance : HypaErrorKind.RateLimited;
+                    break;
                 case ProxyApi.ErrorBadRequest:
                 case ProxyApi.ErrorTooLarge:
                 case ProxyApi.ErrorNotFound:
-                case ProxyApi.ErrorMethodNotAllowed: kind = HypaErrorKind.BadRequest; break;
-                // tool_error: Hypa ran and refused (e.g. a voice the model doesn't have), not a passing failure
-                case ProxyApi.ErrorUpstream: kind = Status == 0 ? HypaErrorKind.Offline : Details?.reason == "tool_error" ? HypaErrorKind.ToolError : HypaErrorKind.Server; break;
-                default: kind = HypaErrorKind.Server; break;
+                case ProxyApi.ErrorMethodNotAllowed:
+                    kind = HypaErrorKind.BadRequest;
+                    break;
+                case ProxyApi.ErrorUpstream:
+                    switch (Details?.reason)
+                    {
+                        case "timeout": kind = HypaErrorKind.Timeout; break;
+                        case "unavailable": kind = HypaErrorKind.Unavailable; break;
+                        case "tool_error": kind = HypaErrorKind.ToolError; break;
+                        case "rejected": kind = HypaErrorKind.BadRequest; break;
+                        case "invalid_response": kind = HypaErrorKind.InvalidResponse; break;
+                        default:
+                            if (Status == 0) kind = HypaErrorKind.Offline;
+                            else if (Status == 504) kind = HypaErrorKind.Timeout;
+                            else if (Status == 503) kind = HypaErrorKind.Unavailable;
+                            else kind = HypaErrorKind.Server;
+                            break;
+                    }
+                    break;
+                case ProxyApi.ErrorInternal:
+                    kind = HypaErrorKind.Server;
+                    break;
+                default:
+                    kind = Status == 0 ? HypaErrorKind.Offline : Status >= 500 ? HypaErrorKind.Server : HypaErrorKind.BadRequest;
+                    break;
             }
             return new HypaException(kind, Message, Status, Code, this);
         }

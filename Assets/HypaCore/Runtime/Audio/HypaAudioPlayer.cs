@@ -149,6 +149,7 @@ namespace HypaCore
         public static async Task<AudioClip> ClipFromBytesAsync(byte[] bytes, string mime, CancellationToken ct)
         {
             if (bytes == null || bytes.Length == 0) return null;
+            ct.ThrowIfCancellationRequested();
 
             (float[] samples, int ch, int rate) pcm = await OffMain(() => WavDecoder.TryDecode(bytes, out var samples, out var ch, out var rate) ? (samples, ch, rate) : ((float[])null, 0, 0), ct);
             if (pcm.samples != null)

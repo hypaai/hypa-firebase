@@ -82,6 +82,15 @@ namespace HypaCore.Tests
             var body = JObject.Parse(stub.Body);
             CollectionAssert.AreEquivalent(new[] { "text", "language" }, body.Properties().Select(p => p.Name));
             Assert.AreEqual("https://proxy.example/hypa/tts", stub.Request.RequestUri.ToString());
+
+            stub.Reply = "{\"content\":\"Hello\",\"route\":{\"provider\":\"google\",\"model\":\"gemini-3.5-flash-lite\"}}";
+            Run(client.ChatAsync(new ChatRequest { messages = new[] { new ChatMessage { role = "user", content = "hi" } }, language = "Yoruba" }, CancellationToken.None));
+            var chatBody = JObject.Parse(stub.Body);
+            Assert.AreEqual("Yoruba", (string)chatBody["language"]);
+            Assert.IsNull(chatBody["model"]);
+
+            Run(client.ChatAsync(new ChatRequest { messages = new[] { new ChatMessage { role = "user", content = "hi" } } }, CancellationToken.None));
+            Assert.IsNull(JObject.Parse(stub.Body)["language"], "null language is omitted");
         }
 
         [Test] public void ContractErrors_BecomeTypedExceptions()
@@ -119,6 +128,19 @@ namespace HypaCore.Tests
 
         [Test] public void AMissingProxyUrl_FailsLoudly()
             => Assert.Throws<System.ArgumentException>(() => new HypaProxyClient("", new FakeAuth()));
+
+        [Test] public void ProxyExceptions_ConvertToHypaExceptionKinds()
+        {
+            Assert.AreEqual(HypaErrorKind.Unauthorized, new HypaProxyException(ProxyApi.ErrorUnauthenticated, "unauth", 401).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.Unauthorized, new HypaProxyException(ProxyApi.ErrorAppCheck, "appcheck", 403).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.RateLimited, new HypaProxyException(ProxyApi.ErrorQuota, "limit", 429, new ProxyErrorBody { scope = "user_seconds" }).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.InsufficientBalance, new HypaProxyException(ProxyApi.ErrorQuota, "balance", 429, new ProxyErrorBody { scope = "provider_balance" }).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.Timeout, new HypaProxyException(ProxyApi.ErrorUpstream, "slow", 504, new ProxyErrorBody { reason = "timeout" }).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.ToolError, new HypaProxyException(ProxyApi.ErrorUpstream, "tool", 502, new ProxyErrorBody { reason = "tool_error" }).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.Offline, new HypaProxyException(ProxyApi.ErrorUpstream, "unreachable", 0).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.BadRequest, new HypaProxyException(ProxyApi.ErrorBadRequest, "bad", 400).ToHypaException().Kind);
+            Assert.AreEqual(HypaErrorKind.Server, new HypaProxyException(ProxyApi.ErrorInternal, "err", 500).ToHypaException().Kind);
+        }
 
         [Test] public void Speech_GoesThroughHypaTts_AndComesBackAsHypaSpeech()
         {
@@ -178,6 +200,13 @@ namespace HypaCore.Tests
             stub.Reply = "{\"error\":{\"code\":\"quota\",\"message\":\"Daily limit reached\"}}";
             var e = Assert.Throws<HypaException>(() => Run(client.SpeechAsync("Hi", "English", null, null, CancellationToken.None)));
             Assert.AreEqual(HypaErrorKind.RateLimited, e.Kind);
+        }
+
+        [Test] public void WebGlProxyBaseUrl_PrefersSameOriginForLocalPages()
+        {
+            Assert.AreEqual("http://localhost:5002", HypaConfig.WebProxyUrl("http://localhost:5002/index.html?foo=1", "https://hypa-firebase.web.app"));
+            Assert.AreEqual("https://other.example", HypaConfig.WebProxyUrl("https://hypa-firebase.web.app/", "https://other.example"));
+            Assert.AreEqual("https://hypa-firebase.web.app", HypaConfig.WebProxyUrl("file:///index.html", "https://hypa-firebase.web.app"));
         }
     }
 }

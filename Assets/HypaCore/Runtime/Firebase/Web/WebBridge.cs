@@ -37,7 +37,7 @@ namespace HypaCore.Hybrid.Web
 
         sealed class Pending
         {
-            public readonly TaskCompletionSource<JToken> Done = new TaskCompletionSource<JToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            public readonly TaskCompletionSource<JToken> Done = new TaskCompletionSource<JToken>();
             public readonly Queue<JToken> Chunks = new Queue<JToken>();
             public TaskCompletionSource<bool> Arrived;
         }
@@ -77,9 +77,11 @@ namespace HypaCore.Hybrid.Web
                     // Await Arrived itself, never Task.WhenAny(Arrived, Done): with RunContinuationsAsynchronously, WhenAny's
                     // continuation goes to the thread pool, which never runs in a WebGL build, so the stream would hang with its
                     // chunks queued. A direct await resumes through Unity's context. Every chunk, ok, error and Abandon sets Arrived.
-                    p.Arrived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var arrived = new TaskCompletionSource<bool>();
+                    p.Arrived = arrived;
+                    if (p.Chunks.Count > 0 || p.Done.Task.IsCompleted) continue;
                     using (ct.Register(() => Abandon(id, p)))
-                        await p.Arrived.Task;
+                        await arrived.Task;
                     ct.ThrowIfCancellationRequested();
                 }
             }

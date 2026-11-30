@@ -2,40 +2,38 @@
 // calls these through Assets/Plugins/WebGL/HypaFirebase.jslib: call(method, args, ctx) returns a promise; streaming
 // methods also send chunks with ctx.emit, and auth and progress changes go out through ctx.event. index.html imports this module and exposes it as window.hypaFirebase.
 // Tokens are returned to C# only; nothing here logs a token.
-import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
+import { initializeApp } from "firebase/app";
 import {
   getAuth, connectAuthEmulator, onAuthStateChanged, signInAnonymously, signOut, linkWithPopup, signInWithCredential, GoogleAuthProvider, OAuthProvider,
-} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app-check.js";
+} from "firebase/auth";
+import { initializeAppCheck, ReCaptchaEnterpriseProvider, getToken } from "firebase/app-check";
 import {
   initializeFirestore, connectFirestoreEmulator, persistentLocalCache, persistentMultipleTabManager, doc, getDoc, getDocFromCache, setDoc, runTransaction, onSnapshot,
   collection, addDoc, getDocs,
-} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
+} from "firebase/firestore";
 import {
   getRemoteConfig, ensureInitialized, fetchAndActivate, getAll,
-} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-remote-config.js";
+} from "firebase/remote-config";
 import {
   getDatabase, connectDatabaseEmulator, ref, get, set, remove, onValue, onDisconnect, serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js";
+} from "firebase/database";
 import {
-  getAI, getGenerativeModel, getLiveGenerativeModel, GoogleAIBackend, InferenceMode, InferenceSource, ResponseModality,
-} from "https://www.gstatic.com/firebasejs/13.4.0/firebase-ai.js";
+  getAI, getGenerativeModel, getLiveGenerativeModel, GoogleAIBackend, ResponseModality,
+} from "firebase/ai";
 
 /** Thrown to C# as { code, message }. */
 class BridgeError extends Error {
   constructor(code, message) { super(message); this.code = code; }
 }
 
-// The languages the router may send on device (Remote Config route_on_device_langs). Chrome checks availability per language.
-const ON_DEVICE = {
-  expectedInputs: [{ type: "text", languages: ["en", "es", "fr"] }],
-  expectedOutputs: [{ type: "text", languages: ["en", "es", "fr"] }],
-};
-
 let ready = Promise.reject(new BridgeError("not_configured", "Firebase was not initialised."));
 ready.catch(() => {});
-let auth, appCheck, db, rc, ai, nano, rtdb = null, sendEvent = () => {};
+let auth, appCheck, db, rc, ai, rtdb = null, sendEvent = () => {};
 let usingEmulators = false;
+let signingIn, recoveringAuth;
+const invalidEmulatorSession = new Set([
+  "auth/invalid-refresh-token", "auth/invalid-user-token", "auth/user-token-expired", "auth/user-not-found",
+]);
 let firebaseConfig = null, appCheckSiteKey = null; // kept for the circle identity's own app (roomIdentity)
 const cloudModels = new Map();
 // Progress: the newest updatedAt this page has seen (set once it has loaded or saved, so the first snapshot is not "news"),
@@ -125,25 +123,38 @@ function isLocalPage() {
 
 async function signIn() {
   await ready;
-  const u = auth.currentUser;
-  if (u) {
-    // The browser keeps the last sign-in. After the emulators restart without their data that user is gone, the token never
-    // refreshes, and the Realtime Database never connects: room writes wait forever. On the emulators, start a fresh session.
-    if (!usingEmulators) return u.uid;
-    try {
-      await u.getIdToken();
-      return u.uid;
-    } catch (e) {
-      console.warn("Hypa: the saved emulator sign-in is no longer valid (" + (e.code || e.name) + "); signing in again.");
-      await signOut(auth);
-    }
-  }
-  return (await signInAnonymously(auth)).user.uid;
+  const current = auth.currentUser;
+  if (!current) return (await signInAnonymous()).uid;
+  if (usingEmulators && current.isAnonymous) await tokenFor(current);
+  return auth.currentUser.uid;
+}
+
+async function signInAnonymous() {
+  signingIn ??= signInAnonymously(auth).finally(() => { signingIn = null; });
+  return (await signingIn).user;
 }
 
 async function user() {
   await signIn();
   return auth.currentUser;
+}
+
+async function idToken() {
+  await ready;
+  return tokenFor(auth.currentUser ?? await signInAnonymous());
+}
+
+async function tokenFor(current) {
+  try {
+    return await current.getIdToken();
+  } catch (e) {
+    if (!usingEmulators || !current.isAnonymous || !invalidEmulatorSession.has(e.code)) throw e;
+    recoveringAuth ??= (async () => {
+      if (auth.currentUser?.uid === current.uid) await signOut(auth);
+      return (auth.currentUser ?? await signInAnonymous()).getIdToken();
+    })().finally(() => { recoveringAuth = null; });
+    return recoveringAuth;
+  }
 }
 
 // Sign in to sync (G08): links this device's anonymous account to Google or Apple, so its progress stays. When that account
@@ -224,7 +235,7 @@ async function saveProgress(p) {
   if (u) { writeProgress(u, p); return null; }
   // Not signed in yet (first launch, maybe offline): keep the newest save and write it once the first sign-in succeeds.
   pendingSave = p;
-  signInAnonymously(auth).catch(() => {});
+  signIn().catch(() => {});
   return null;
 }
 
@@ -248,6 +259,7 @@ async function saveProfile(p) {
 }
 
 async function fetchFlags() {
+  if (usingEmulators) return {};
   await ready;
   await ensureInitialized(rc);
   await fetchAndActivate(rc).catch(() => {}); // offline: the last activated values stay
@@ -259,47 +271,26 @@ async function fetchFlags() {
 }
 
 function cloudModel(name) {
+  requireCloudProject();
   if (!cloudModels.has(name)) cloudModels.set(name, getGenerativeModel(ai, { model: name }));
   return cloudModels.get(name);
 }
 
-async function nanoStatus() {
-  // Safari, Firefox and phones have no Prompt API: the router uses the cloud.
-  if (!("LanguageModel" in self)) return "unavailable";
-  return self.LanguageModel.availability(ON_DEVICE);
+function requireCloudProject() {
+  if (usingEmulators) throw new BridgeError("not_configured", "Cloud Gemini is unavailable in the Firebase emulators.");
 }
 
-async function nanoModel() {
-  await ready;
-  // ONLY_ON_DEVICE, never PREFER: an answer from this model is always from the device, so the route chip is honest, and
-  // G05's router does the cloud fallback itself.
-  return nano || (nano = getGenerativeModel(ai, { mode: InferenceMode.ONLY_ON_DEVICE, onDeviceParams: { createOptions: ON_DEVICE } }));
-}
-
-async function readyNano() {
-  // ONLY_ON_DEVICE would wait for a download that can take minutes. Refuse instead, so a story never waits on it.
-  const status = await nanoStatus();
-  if (status !== "available") throw new BridgeError("unavailable", "On-device model is " + status + ".");
-  return nanoModel();
-}
-
-function checkOnDevice(response) {
-  if (response.inferenceSource !== InferenceSource.ON_DEVICE) throw new BridgeError("not_on_device", "The answer did not come from the device.");
-}
-
-async function generate({ side, model, prompt }, { signal }) {
-  const m = side === "device" ? await readyNano() : cloudModel(model);
+async function generate({ model, prompt }, { signal }) {
+  const m = cloudModel(model);
   const result = await m.generateContent(prompt, { signal });
-  if (side === "device") checkOnDevice(result.response);
   return result.response.text();
 }
 
-async function stream({ side, model, prompt }, { emit, signal }) {
-  const m = side === "device" ? await readyNano() : cloudModel(model);
+async function stream({ model, prompt }, { emit, signal }) {
+  const m = cloudModel(model);
   const result = await m.generateContentStream(prompt, { signal });
   for await (const chunk of result.stream) {
     if (signal.aborted) break;
-    if (side === "device") checkOnDevice(chunk);
     const text = chunk.text();
     if (text) emit(text);
   }
@@ -307,6 +298,7 @@ async function stream({ side, model, prompt }, { emit, signal }) {
 }
 
 async function generateTurn({ model, contents, tools }, { signal }) {
+  requireCloudProject();
   const params = { model };
   if (tools && tools.length) params.tools = [{ functionDeclarations: tools }];
   const response = (await getGenerativeModel(ai, params).generateContent({ contents }, { signal })).response;
@@ -319,12 +311,6 @@ async function logRoute(event) {
   const u = await user();
   addDoc(collection(db, "routes", u.uid, "events"), event).catch((e) => console.warn("Hypa: route event not saved (" + e.code + ")."));
   return null;
-}
-
-async function nanoDownload(args, { emit }) {
-  // Needs a recent user gesture (Chrome's rule for starting a download); C# calls it from a button press.
-  await (await nanoModel()).initializeDeviceModel((fraction) => emit(fraction));
-  return nanoStatus();
 }
 
 // ---------- Live API (G10): talking with the old woman ----------
@@ -1050,8 +1036,8 @@ async function roomTakeOver() {
 }
 
 const methods = {
-  init, signIn, link, account, idToken: async () => (await user()).getIdToken(), appCheckToken,
-  loadProgress, saveProgress, loadProfile, saveProfile, getStory, saveStory, listWords, saveWord, fetchFlags, generate, stream, generateTurn, logRoute, nanoStatus, nanoDownload,
+  init, signIn, link, account, idToken, appCheckToken,
+  loadProgress, saveProgress, loadProfile, saveProfile, getStory, saveStory, listWords, saveWord, fetchFlags, generate, stream, generateTurn, logRoute,
   liveStart, liveSend, liveTool, liveHold,
   roomCreate, roomJoin, roomLeave, roomSetState, roomSetStory, roomSetClock, roomUpdateMe, roomPose, roomAnswer, roomGame, roomTakeOver, roomAudioPut, roomAudioList, roomAudioGet,
 };

@@ -47,12 +47,12 @@ namespace HypaCore.Hybrid.Web
                 config = EmulatorConfig();
             }
             else config = Config(HypaConfig.ClientConfig());
+            WebBridge.Install();
             if (config == null)
             {
                 Debug.Log("Hypa: the Firebase web config is blank; playing on local data.");
-                return null;
+                return new HybridServices { OnDevice = new ChromeNanoModel() };
             }
-            WebBridge.Install();
             var auth = new WebAuth();
             // Firebase starts and signs in in the background. Calls made before it is ready wait in JS; the story never waits on it.
             _ = StartAsync(config, auth);

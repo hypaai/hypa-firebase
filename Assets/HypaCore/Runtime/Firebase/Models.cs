@@ -183,8 +183,8 @@ namespace HypaCore.Hybrid
     [Serializable] public sealed class AsrResponse { public string transcript; public string language; public double audioSeconds; public ProxyRoute route; public ProxyUsage usage; }
     /// <summary><see cref="role"/>: "system", "user" or "assistant".</summary>
     [Serializable] public sealed class ChatMessage { public string role; public string content; }
-    /// <summary><see cref="model"/>: "auto" (the default) or "provider/model".</summary>
-    [Serializable] public sealed class ChatRequest { public ChatMessage[] messages; public string model; public int? maxTokens; }
+    /// <summary><see cref="model"/>: "auto" (the default) or "provider/model". <see cref="language"/>: optional language code or label for server-side routing.</summary>
+    [Serializable] public sealed class ChatRequest { public ChatMessage[] messages; public string language; public string model; public int? maxTokens; }
     [Serializable] public sealed class ChatResponse { public string content; public ProxyRoute route; public ProxyUsage usage; }
     [Serializable] public sealed class TranslateRequest { public string text; public string targetLang; public string sourceLang; public string model; }
     [Serializable] public sealed class TranslateResponse { public string translation; public string language; public ProxyRoute route; public ProxyUsage usage; }

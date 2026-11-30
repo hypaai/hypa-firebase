@@ -36,7 +36,7 @@ App Check uses reCAPTCHA Enterprise. On `localhost` it uses the debug provider: 
 
 On `localhost` or `127.0.0.1` the web build uses the Firebase Emulator Suite, project `demo-hypa` (the same one the rules tests use). A `demo-` project never reaches real Firebase and needs no login or console config. Java 21 or newer is required.
 
-1. Build: close Unity, then `tools/build.sh web`.
+1. Build with `tools/build.sh web`. For a build started from the Unity editor, run `npm --prefix tools/web ci` first with Node.js 22 on PATH. The Unity build bundles the Firebase browser SDK into `firebase-bridge.js`.
 2. From the repository root: `npx firebase-tools emulators:start --project demo-hypa`.
 3. Open `http://localhost:5002` in Chrome. The hosting emulator serves `Builds/Web` with the compression headers from `firebase.json` (port 5002, because macOS AirPlay Receiver holds 5000).
 4. Watch the data in the Emulator UI at `http://localhost:4000`: anonymous users under Authentication, and `users/{uid}/progress/current` under Firestore. `firebase/firestore.rules` is enforced.
@@ -51,11 +51,13 @@ On `localhost` or `127.0.0.1` the web build uses the Firebase Emulator Suite, pr
 
 For local Hypa proxy calls, set HYPA_SKIP_APP_CHECK=true in functions/.env.local and set the dev Hypa key in functions/.secret.local. The browser uses the Hosting rewrite on port 5002.
 
+The `demo-hypa` emulator uses the Hypa API for cloud speech and chat. If automatic chat selection times out, set `HYPA_EMULATOR_CHAT_MODEL=google/gemini-3.5-flash` in `functions/.env.local` and restart the emulator.
+
 `http://localhost:5002/?firebase=live` uses the real project from `firebaseWeb` instead, with the App Check debug provider.
 
 ## Gemini Nano
 
-`ChromeNanoModel` uses Firebase AI Logic with `InferenceMode.ONLY_ON_DEVICE`, so every answer it gives came from the device. The bridge also checks `inferenceSource` on every response and chunk. When the model is not `available`, a call fails at once with `unavailable` instead of waiting for a download. G05's router then uses `ICloudModel`, and the route chip stays honest.
+`ChromeNanoModel` uses Chrome's built-in Prompt API through `nano-bridge.js`. Model availability and answer streaming have time limits. When Chrome cannot answer, the router can use an eligible cloud route or a saved answer.
 
 `Status` follows Chrome's `LanguageModel.availability()` for text in English, Spanish and French: `available`, `downloadable`, `downloading` or `unavailable`. On the web, the Home card shows it as a button, and pressing it starts the one-time download (`DownloadAsync`, which needs a user gesture) with a percentage. Safari, Firefox and mobile Chrome have no Prompt API, so they report `unavailable` and use the cloud.
 

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { mapHttpError, ProxyError } from "../src/api/errors";
 import { handleRequest } from "../src/api/handler";
 import { HypaHttpClient, parseToolResult } from "../src/api/hypa";
+import { CHAT_TIER_TIMEOUT_MS } from "../src/config";
 import { jsonPayloads } from "../src/utils/sse";
 import { deps, request, wav } from "./helpers";
 
@@ -256,7 +257,7 @@ describe("model selection through the proxy", () => {
       "meta/meta-models/Muse-Glimmer-30B:deepinfra",
       "meta/muse-wonder-1.0",
     ]);
-    expect(c.seen.every(({ init }) => init.signal === c.seen[0].init.signal)).toBe(true);
+    expect(new Set(c.seen.map(({ init }) => init.signal)).size).toBe(4);
     expect(d.quota.global.requests).toBe(1);
     expect(d.quota.released).toHaveLength(0);
   });
@@ -308,23 +309,25 @@ describe("model selection through the proxy", () => {
     expect(d.quota.released).toEqual([{ requests: 1, seconds: 0 }]);
   });
 
-  it("stops after the shared deadline, with one refunded reservation", async () => {
-    const controller = new AbortController();
-    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+  it("stops after the Hypa chat tier deadline, with one refunded reservation", async () => {
+    let now = 1_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
     try {
       const c = client(() => {
-        controller.abort();
+        now += CHAT_TIER_TIMEOUT_MS.hypa + 1;
         return new Response("", { status: 503 });
       });
       const d = deps({ hypa: c.hypa });
       const response = await handleRequest(request("/hypa/chat", chatRequest), d);
-      expect(timeout).toHaveBeenCalledExactlyOnceWith(20_000);
+      expect(timeout).toHaveBeenCalledWith(CHAT_TIER_TIMEOUT_MS.hypaPerModel);
       expect(response.status).toBe(504);
       expect(c.seen).toHaveLength(1);
       expect(d.quota.global.requests).toBe(0);
       expect(d.quota.released).toEqual([{ requests: 1, seconds: 0 }]);
     } finally {
       timeout.mockRestore();
+      nowSpy.mockRestore();
     }
   });
 });

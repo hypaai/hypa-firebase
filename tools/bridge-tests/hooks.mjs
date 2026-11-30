@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 export async function resolve(specifier, context, next) {
-  if (specifier.startsWith("https://www.gstatic.com/firebasejs/")) {
+  if (specifier.startsWith("firebase/")) {
     return { url: new URL("./fake-firebase.mjs", import.meta.url).href, shortCircuit: true };
   }
   return next(specifier, context);

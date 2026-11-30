@@ -229,14 +229,24 @@ namespace HypaCore
         /// then trimmed to fit. <see cref="Accent"/> = the one light primary action; <see cref="Muted"/> = a quiet dark
         /// row. Buttons stay plain pills: on something this small an edge reads as a sticker outline, not glass.
         /// </summary>
-        public static PinchTarget Button(string label, Transform parent, Vector3 localPos, Vector2 size, Color color, Action onPress)
+        public static PinchTarget Button(string label, Transform parent, Vector3 localPos, Vector2 size, Color color, Action onPress, string iconName = null)
         {
             var root = new GameObject("Btn " + label);
             root.transform.SetParent(parent, false);
             root.transform.localPosition = localPos;
             var bg = Quad("bg", root.transform, Vector3.zero, size, color, true, size.y * 0.5f);
             var pt = bg.AddComponent<PinchTarget>();
-            Text(root.transform, "", size.y * 0.42f, Vector3.zero, TextColorFor(color));
+            var fg = TextColorFor(color);
+            var tex = string.IsNullOrEmpty(iconName) ? null : Icon(iconName);
+            if (tex != null)
+            {
+                var iconSize = size.y * 0.40f;
+                var img = Quad("icon", root.transform, new Vector3(0, 0, -0.002f), Vector2.one * iconSize, fg, false, rounded: false);
+                var r = img.GetComponent<Renderer>();
+                r.material.mainTexture = tex;
+                r.sortingOrder = 1;
+            }
+            Text(root.transform, "", size.y * 0.42f, Vector3.zero, fg, tex != null ? TextAnchor.MiddleLeft : TextAnchor.MiddleCenter);
             SetLabel(pt, label);
             pt.OnPinch = k => { if (k == PinchKind.Short) onPress?.Invoke(); };
             var hover = HoverFor(color);
@@ -254,10 +264,21 @@ namespace HypaCore
             var tm = LabelOf(button);
             var box = button.GetComponent<BoxCollider>();
             var size = box != null ? new Vector2(box.size.x, box.size.y) : new Vector2(1f, 0.05f); // bg is unscaled: metres
-            var maxW = size.x - ButtonPad * 2f;
+            var icon = button.transform.parent.Find("icon");
+            var iconSize = icon != null ? size.y * 0.40f : 0f;
+            var gap = icon != null ? 0.010f : 0f;
+            var maxW = size.x - ButtonPad * 2f - iconSize - gap;
             var lineH = FitLineHeight(label, size.y * 0.42f, maxW);
             SetLineHeight(tm, lineH);
             tm.text = Ellipsize(label, lineH, maxW);
+            if (icon != null)
+            {
+                var textW = Mathf.Min(TextWidth(tm.text, lineH), maxW);
+                var totalW = iconSize + gap + textW;
+                var left = -totalW * 0.5f;
+                icon.localPosition = new Vector3(left + iconSize * 0.5f, 0f, -0.002f);
+                tm.transform.localPosition = new Vector3(left + iconSize + gap, 0f, -0.002f);
+            }
         }
 
         /// <summary>A shared Lucide icon from Resources/Icons (white on transparent), or null if it is missing.</summary>

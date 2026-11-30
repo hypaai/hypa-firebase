@@ -1,0 +1,12 @@
+{
+  "name": "hypa-web-build",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build-firebase.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "firebase": "13.4.0"
+  }
+}

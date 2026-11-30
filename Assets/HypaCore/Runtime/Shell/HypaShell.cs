@@ -29,6 +29,7 @@ namespace HypaCore
     public static class AppRouter
     {
         public const string LensSavedWords = "lens.saved";
+        public const string StoriesProfile = "stories.profile";
         /// <summary>Open Stories at the Story Circle lobby (G09). A share link in the page's URL is joined from there.</summary>
         public const string StoryCircle = "stories.circle";
         /// <summary>Open Stories on the character screen. The same words as <c>ProfileCreator.EditRoute</c>.</summary>
@@ -244,8 +245,8 @@ namespace HypaCore
             // The X closes the Hypa app.
             Ui.IconButton("x", _menu, new Vector3(phone ? 0.16f : 0.11f, titleY, -0.001f), phone ? 0.05f : 0.024f, QuitApp);
             // Stories is the first experience. Your character and Story Circle live only on this card.
-            Ui.Button("Stories", _menu, new Vector3(0, storiesY, 0), new Vector2(btnW, btnH), Ui.Accent, () => OpenOrResume(HypaScenes.Story));
-            Ui.Button("Your character", _menu, new Vector3(0, characterY, 0), new Vector2(btnW, btnH), Ui.Muted, () => { AppRouter.Request(AppRouter.StoryProfile); Open(HypaScenes.Story); });
+            Ui.Button("Play", _menu, new Vector3(0, storiesY, 0), new Vector2(btnW, btnH), Ui.Accent, () => OpenOrResume(HypaScenes.Story), "play");
+            Ui.Button("Character", _menu, new Vector3(0, characterY, 0), new Vector2(btnW, btnH), Ui.Muted, OpenCharacter, "user");
 #if !HYPA_FLAT
             Ui.Button("Lens (beta)", _menu, new Vector3(0, -0.01f, 0), new Vector2(btnW, btnH), Ui.Muted, () => OpenOrResume(HypaScenes.Lens));
 #endif
@@ -482,6 +483,13 @@ namespace HypaCore
                 SceneManager.UnloadSceneAsync(mode);
             }
             ShowMenu(true);
+        }
+
+        /// <summary>Opens the character profile editor in Stories.</summary>
+        void OpenCharacter()
+        {
+            AppRouter.Request(AppRouter.StoriesProfile);
+            Open(HypaScenes.Story);
         }
 
         /// <summary>Picking the mode that is already running just closes Home; anything else loads it.</summary>

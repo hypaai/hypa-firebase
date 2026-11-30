@@ -257,7 +257,8 @@ namespace HypaStories
                     {
                         _live.Finish();
                         var until = Time.realtimeSinceStartup + 6f;
-                        while (!_live.Done && !_live.Failed && Time.realtimeSinceStartup < until && !_ct.IsCancellationRequested) await Task.Delay(60);
+                        while (!_live.Done && !_live.Failed && Time.realtimeSinceStartup < until && !_ct.IsCancellationRequested)
+                            await HypaAsync.Delay(60, _ct);
                         var heard = _live.Text;
                         _live.Dispose(); _live = null;
                         if (!string.IsNullOrWhiteSpace(heard))
@@ -270,6 +271,10 @@ namespace HypaStories
                     var wav = WavEncoder.Encode16(_samples.ToArray(), _samples.Count, 1, Rate);
                     var text = await _transcribe(wav, _lang, _ct);
                     _result.TrySetResult(new ListenResult { Transcript = text ?? "", TEnd = tEnd, TTranscript = Now, Spoke = true, Peak = _peak });
+                }
+                catch (OperationCanceledException e) when (!_ct.IsCancellationRequested)
+                {
+                    _result.TrySetException(new HypaException(HypaErrorKind.Timeout, "Speech transcription timed out.", 0, null, e));
                 }
                 catch (Exception e) { _result.TrySetException(e); }
             }

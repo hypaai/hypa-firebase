@@ -8,6 +8,9 @@ import * as logger from "firebase-functions/logger";
 import { defineSecret } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
+import { VertexGeminiAsrClient } from "./api/geminiAsr";
+import { VertexGeminiChatClient } from "./api/geminiChat";
+import { VertexGeminiTtsClient } from "./api/geminiTts";
 import { handleRequest } from "./api/handler";
 import { HypaHttpClient } from "./api/hypa";
 import type { Deps } from "./api/types";
@@ -43,7 +46,11 @@ function getDeps(): Deps {
     hypa: new HypaHttpClient({
       baseUrl: emulator.hypaApiBase,
       apiKey: () => HYPA_API_KEY.value(),
+      defaultChatModel: emulator.hypaChatModel,
     }),
+    geminiTts: emulator.useVertex ? new VertexGeminiTtsClient({ region: REGION }) : undefined,
+    geminiAsr: emulator.useVertex ? new VertexGeminiAsrClient({ region: REGION }) : undefined,
+    geminiChat: emulator.useVertex ? new VertexGeminiChatClient({ region: REGION }) : undefined,
     skipAppCheck: emulator.skipAppCheck,
     log: logger,
   });
