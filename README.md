@@ -39,7 +39,7 @@ Built for the [Firebase Hybrid AI Hackathon](https://firebasehybridaihackathon.d
 
 No API key or account is needed: the app signs you in anonymously, and every AI call goes through our own server.
 
-The web app is the quickest way to try everything. Android, iPhone and Quest are built from this repository with one command each: see [Build from GitHub](#build-from-github).
+**The web app is the best way to try Hypa Stories.** It runs on the live project with everything on (voice, answers, Story Circle), and there is nothing to build, install or set up. Android, iPhone and Quest are built from this repository: see [Build from GitHub](#build-from-github).
 
 **On-device AI in the browser (optional).** Use desktop Chrome 139 or newer. Turn on `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`, restart Chrome, then select **Get on-device AI** on Home. The model downloads once. Other browsers use Gemini in the cloud.
 
@@ -186,7 +186,9 @@ The same builds are in Unity under **Hypa → Build**. Web, Android and iOS are 
 
 `adb devices` should list the phone or headset before you install. Replace an older copy with the same `adb install -r` command.
 
-A build you make yourself is signed with your own key, so the live `hypa-firebase` project's App Check doesn't recognise it. The stories, games and controls all work, but the storyteller's voice and her answers may stay off (lines then play silently with subtitles). The voice and answers are always on at [hypa-firebase.web.app](https://hypa-firebase.web.app). Project owners can turn them on for a local build by registering an App Check debug token: see [docs/story-circle.md](docs/story-circle.md#0-a-local-web-build-on-the-live-project-the-default).
+A build you make yourself is signed with your own key, so the live `hypa-firebase` project's App Check doesn't recognise it. The stories, games and controls all work, but the storyteller's voice and her answers stay off (lines play silently with subtitles). For the full app with none of these steps, use [hypa-firebase.web.app](https://hypa-firebase.web.app).
+
+**Want the voice and answers on Android, iPhone or Quest?** Make a debug token with `python3 tools/appcheck-debug.py token` (it is saved in `.appcheck-debug-token`, which Git ignores) and send it to us through the hackathon's [Devpost page](https://firebasehybridaihackathon.devpost.com/). We'll register it and send back a config file for `Assets/HypaFirebase/Resources/`. Then rebuild. Details: [docs/story-circle.md](docs/story-circle.md#0-a-local-web-build-on-the-live-project-the-default).
 
 ### 4. Run the web build locally
 
