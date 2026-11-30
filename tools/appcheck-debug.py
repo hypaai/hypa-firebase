@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """One App Check debug token for every platform (Quest, Android, iOS, web) against the live hypa-firebase project.
 
-  python3 tools/appcheck-debug.py token        make the token (once) in .appcheck-debug-token (git-ignored)
+Given a token (a teammate or a judge): put the line APPCHECK_DEBUG_TOKEN=<token> in .env.local at the repository root
+(git-ignored), then run `python3 tools/appcheck-debug.py setup` and build. No Firebase login, gcloud or Firebase CLI needed: the
+public config comes from the Firebase CLI when it is signed in, else from https://hypa-firebase.web.app/__/firebase/init.json.
+
+  python3 tools/appcheck-debug.py setup        web + bake + push to connected devices, with the token from .env.local
+  python3 tools/appcheck-debug.py token        make the token (once) in .appcheck-debug-token (git-ignored), unless .env.local has one
   python3 tools/appcheck-debug.py register     register it under all four Firebase apps (needs `gcloud auth login`)
   python3 tools/appcheck-debug.py ios [device] write hypa.firebase.local.json and copy it into the iOS app (default "Joshua iPhone")
   python3 tools/appcheck-debug.py android      ... and push it to the Android phone app (adb)
@@ -11,7 +16,7 @@
   python3 tools/appcheck-debug.py bake         write Assets/HypaFirebase/Resources/hypa_firebase_local.json (git-ignored): the live
                                                config of iOS, Android and Quest, carried by every local build, so a fresh
                                                install is live without pushing anything
-  python3 tools/appcheck-debug.py all          token + register + web + bake + whichever devices are connected
+  python3 tools/appcheck-debug.py all          token + register + setup (whoever registers tokens for the team)
 
 A debug token lets its holder pass App Check: it is never printed, never committed, and only for development builds. The web
 page uses it only when served from this machine or the local network; never deploy a web build made with it.
@@ -37,6 +42,10 @@ CLIENT_CONFIG = os.path.join(ROOT, "Assets/HypaFirebase/Resources/hypa_client_co
 LOCAL_CLIENT_CONFIG = os.path.join(ROOT, "Assets/HypaFirebase/Resources/hypa_client_config_local.json")
 BAKED_CONFIG = os.path.join(ROOT, "Assets/HypaFirebase/Resources/hypa_firebase_local.json")  # FirebaseStartup.BakedResource
 DEVICE_CONFIG = os.path.join(ROOT, "hypa.firebase.local.json")  # git-ignored; the copy pushed to devices
+ENV_FILE = os.path.join(ROOT, ".env.local")  # git-ignored; APPCHECK_DEBUG_TOKEN=… (also read by tools/live-web.mjs)
+TOKEN_ENV = "APPCHECK_DEBUG_TOKEN"
+PUBLIC_WEB_CONFIG = "https://hypa-firebase.web.app/__/firebase/init.json"  # Hosting serves the web app's public config
+TOKEN_FORMAT = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 CONFIG_NAME = "hypa.firebase.local.json"  # QuestRestSpike.ConfigFile
 
 # Firebase app ids (public client configuration, as in google-services.json) and package ids (HypaBuild, ProjectSettings).
@@ -53,8 +62,25 @@ def fail(message):
     sys.exit(1)
 
 
+def env_token():
+    """APPCHECK_DEBUG_TOKEN from the shell, else from .env.local: a token the team registered and handed out."""
+    value = os.environ.get(TOKEN_ENV, "").strip()
+    if not value and os.path.exists(ENV_FILE):
+        with open(ENV_FILE) as f:
+            for line in f:
+                key, sep, rest = line.strip().partition("=")
+                if sep and key.strip() == TOKEN_ENV:
+                    value = rest.strip().strip("'\"")
+    if value and not TOKEN_FORMAT.match(value):
+        fail(f"{TOKEN_ENV} in .env.local does not look like a debug token (8-4-4-4-12 hex).")
+    return value
+
+
 def token():
-    """The shared token, made once. A UUID v4, as the Firebase console makes them."""
+    """The shared token: the one in .env.local if there is one, else made once here. A UUID v4, as the Firebase console makes them."""
+    value = env_token()
+    if value:
+        return value
     if os.path.exists(TOKEN_FILE):
         value = open(TOKEN_FILE).read().strip()
         if value:
@@ -72,13 +98,38 @@ def web_config():
         return json.load(f)
 
 
+_public = None
+
+
+def public_config():
+    """The web app's public config as the deployed site serves it: no login needed. Its API key also serves the native apps'
+    REST calls (it has no browser restriction), and the app ids are in APPS."""
+    global _public
+    if _public is None:
+        try:
+            with urllib.request.urlopen(PUBLIC_WEB_CONFIG, timeout=30) as res:
+                _public = json.load(res)
+        except (OSError, ValueError) as e:
+            fail(f"could not fetch the public Firebase config from {PUBLIC_WEB_CONFIG} ({e}). Check the internet connection.")
+        if _public.get("projectId") != PROJECT or not _public.get("apiKey"):
+            fail(f"{PUBLIC_WEB_CONFIG} is not the {PROJECT} config.")
+        print("Using the public Firebase config from hypa-firebase.web.app (no Firebase CLI login).")
+    return _public
+
+
 def sdk_config(platform):
-    """The platform's own public Firebase config, fetched from the project (the repo keeps these values out of Git)."""
+    """The platform's own public Firebase config, fetched from the project (the repo keeps these values out of Git): from the
+    Firebase CLI when it is installed and signed in, else the public web config the deployed site serves."""
     kind = {"web": "WEB", "ios": "IOS"}.get(platform, "ANDROID")
-    res = subprocess.run(["firebase", "apps:sdkconfig", kind, APPS[platform]["appId"], "-P", PROJECT], capture_output=True, text=True)
-    out = res.stdout
-    if res.returncode != 0 or not out:
-        fail(f"{platform}: could not fetch the Firebase config (firebase login?).\n" + res.stderr[-400:])
+    res = None
+    if shutil.which("firebase"):
+        res = subprocess.run(["firebase", "apps:sdkconfig", kind, APPS[platform]["appId"], "-P", PROJECT], capture_output=True, text=True)
+    out = res.stdout if res else ""
+    if not res or res.returncode != 0 or not out:
+        public = public_config()
+        if kind == "WEB":
+            return {k: v for k, v in public.items() if isinstance(v, str)}
+        return {"apiKey": public["apiKey"], "projectId": public["projectId"], "databaseURL": public.get("databaseURL", "")}
     if kind == "IOS":
         p = plistlib.loads(out[out.find("<?xml"):].encode())
         return {"apiKey": p["API_KEY"], "projectId": p["PROJECT_ID"], "databaseURL": p.get("DATABASE_URL", "")}
@@ -219,8 +270,9 @@ def write_web():
     config["appCheckDebugToken"] = token()
     write_secret_json(LOCAL_CLIENT_CONFIG, config)
     print("web: wrote hypa_client_config_local.json (git-ignored). Build the web player (tools/build.sh web), serve it with\n"
-          "     firebase emulators:start --project hypa-firebase --only functions,firestore,hosting\n"
-          "     and open http://localhost:5002 (live is the default; ?firebase=emulators for the emulators). Never deploy that build: it carries the debug token.")
+          "     node tools/live-web.mjs   and open http://localhost:5003 (the voice goes through the live proxy), or with\n"
+          "     firebase emulators:start --project hypa-firebase --only functions,firestore,hosting   and open http://localhost:5002.\n"
+          "     Never deploy that build: it carries the debug token.")
 
 
 def bake():
@@ -245,7 +297,9 @@ def main():
     cmd = args[0]
     if cmd == "token":
         token()
-        print("Token ready in .appcheck-debug-token (not shown).")
+        print(f"Token ready in {'.env.local' if env_token() else '.appcheck-debug-token'} (not shown).")
+    elif cmd == "setup":
+        setup()
     elif cmd == "register":
         register()
     elif cmd == "ios":
@@ -258,19 +312,35 @@ def main():
         bake()
     elif cmd == "all":
         register()
-        write_web()
-        bake()
-        for line in adb_devices():
-            push_android("quest" if "Quest" in line or "eureka" in line or "hollywood" in line else "android")
-        ios = subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, text=True).stdout
-        for line in ios.splitlines():
-            if "available (paired)" in line and "physical" in line:
-                push_ios(line.split("  ")[0].strip())
+        setup()
     else:
         print(__doc__)
         sys.exit(2)
     if os.path.exists(DEVICE_CONFIG):
         os.remove(DEVICE_CONFIG)  # pushed; no copy of the token lies around in the project root
+
+
+def setup():
+    """Everything a teammate or a judge needs once they have a registered token: the web config, the baked native config,
+    and the connected phones and headsets. Then build."""
+    if not env_token() and not os.path.exists(TOKEN_FILE):
+        fail(f"no token. Put the line {TOKEN_ENV}=<the token we sent you> in .env.local at the repository root.")
+    write_web()
+    bake()
+    # A device without the app yet (the usual case before the first build) is skipped: the baked config covers a fresh install.
+    def push(step, *args):
+        try:
+            step(*args)
+        except SystemExit:
+            print("      (skipped; the build carries the config anyway)", file=sys.stderr)
+    for line in adb_devices():
+        push(push_android, "quest" if "Quest" in line or "eureka" in line or "hollywood" in line else "android")
+    if shutil.which("xcrun"):
+        ios = subprocess.run(["xcrun", "devicectl", "list", "devices"], capture_output=True, text=True).stdout
+        for line in ios.splitlines():
+            if "available (paired)" in line and "physical" in line:
+                push(push_ios, line.split("  ")[0].strip())
+    print("setup: done. Build with tools/build.sh web|android|quest|ios; a fresh install starts on the live project.")
 
 
 if __name__ == "__main__":

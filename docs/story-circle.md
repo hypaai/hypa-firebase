@@ -42,6 +42,12 @@ the Quest and https://hypa-firebase.web.app, so a circle made on any of them can
 live web config and the shared App Check debug token in the git-ignored local config, and the Hypa proxy served locally (the live
 proxy refuses local pages):
 
+A teammate or a judge who was given a registered token needs only `.env.local` (git-ignored) with
+`APPCHECK_DEBUG_TOKEN=<token>`, then `python3 tools/appcheck-debug.py setup` (web + bake + connected devices; no Firebase login:
+without a signed-in Firebase CLI it takes the public config from `https://hypa-firebase.web.app/__/firebase/init.json`) and a build.
+`node tools/live-web.mjs` serves the web build on `http://localhost:5003` with the voice through the live proxy, and hands the page
+that token. Whoever registers tokens for the team (console access) does the rest:
+
 ```sh
 python3 tools/appcheck-debug.py register   # once: the debug token, registered for web, iOS, Android and Quest
 python3 tools/appcheck-debug.py web        # the live web config + token, in hypa_client_config_local.json (git-ignored)

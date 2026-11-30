@@ -507,8 +507,24 @@ describe("the host picks the next story", () => {
 
 describe("App Check on a local page (the debug token)", () => {
   // bridge() starts at hypa-firebase.web.app; these pages are local
-  const onPage = (host) => { globalThis.location = { hostname: host }; delete globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN; };
-  afterEach(() => { globalThis.location = { hostname: "hypa-firebase.web.app" }; delete globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN; });
+  const clear = () => { delete globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN; delete globalThis.HYPA_APPCHECK_DEBUG_TOKEN; };
+  const onPage = (host) => { globalThis.location = { hostname: host }; clear(); };
+  afterEach(() => { globalThis.location = { hostname: "hypa-firebase.web.app" }; clear(); });
+
+  it("uses the token tools/live-web.mjs hands the page (.env.local) when the build carries none", async () => {
+    onPage("localhost");
+    globalThis.HYPA_APPCHECK_DEBUG_TOKEN = "env-token";
+    await bridge({ recaptchaEnterpriseSiteKey: "" });
+    assert.equal(globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN, "env-token");
+    assert.equal(fake.appChecks.length, 1, "App Check is on with no site key");
+  });
+
+  it("a token handed to a public page is ignored", async () => {
+    onPage("hypa-firebase.web.app");
+    globalThis.HYPA_APPCHECK_DEBUG_TOKEN = "env-token";
+    await bridge({ recaptchaEnterpriseSiteKey: "real-key" });
+    assert.equal(globalThis.FIREBASE_APPCHECK_DEBUG_TOKEN, undefined);
+  });
 
   it("uses the shared debug token and starts App Check even with no reCAPTCHA site key", async () => {
     onPage("localhost");
