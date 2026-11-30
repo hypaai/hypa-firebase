@@ -48,8 +48,11 @@ function init(config, ctx) {
   // Google sign-in (Sign in to sync) needs an auth domain; the emulators serve its popup themselves, so any name will do.
   if (usingEmulators && !config.firebase.authDomain) config.firebase.authDomain = config.firebase.projectId + ".firebaseapp.com";
   firebaseConfig = config.firebase;
+  // The shared App Check debug token: from the local config (tools/appcheck-debug.py), or handed to the page by
+  // tools/live-web.mjs from APPCHECK_DEBUG_TOKEN in .env.local. Only ever used on a local page.
+  const debugToken = config.appCheckDebugToken || self.HYPA_APPCHECK_DEBUG_TOKEN || "";
   // the circle identity's app needs App Check too; on a local page the debug token stands in for a missing site key
-  appCheckSiteKey = config.recaptchaEnterpriseSiteKey || (!config.emulators && isLocalPage() && config.appCheckDebugToken ? "debug-token-only" : null);
+  appCheckSiteKey = config.recaptchaEnterpriseSiteKey || (!config.emulators && isLocalPage() && debugToken ? "debug-token-only" : null);
   if (config.roomTimeoutMs > 0) tokenMs = writeMs = config.roomTimeoutMs; // tests only
   if (config.roomHandoverWaitMs >= 0) handoverWaitMs = config.roomHandoverWaitMs; // tests only
   const app = initializeApp(config.firebase);
@@ -58,10 +61,10 @@ function init(config, ctx) {
   // token the SDK prints in the console for you to register. Never on a public page.
   if (!config.emulators) {
     const local = isLocalPage();
-    if (local) self.FIREBASE_APPCHECK_DEBUG_TOKEN = config.appCheckDebugToken || true;
+    if (local) self.FIREBASE_APPCHECK_DEBUG_TOKEN = debugToken || true;
     // With a debug token the SDK never asks reCAPTCHA, so a local page needs no site key: a missing one must not switch
     // App Check off there (the live services would then refuse every call).
-    const siteKey = config.recaptchaEnterpriseSiteKey || (local && config.appCheckDebugToken ? "debug-token-only" : "");
+    const siteKey = config.recaptchaEnterpriseSiteKey || (local && debugToken ? "debug-token-only" : "");
     if (siteKey) {
       appCheck = initializeAppCheck(app, {
         provider: new ReCaptchaEnterpriseProvider(siteKey), isTokenAutoRefreshEnabled: true,

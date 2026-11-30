@@ -188,18 +188,35 @@ The same builds are in Unity under **Hypa → Build**. Web, Android and iOS are 
 
 A build you make yourself is signed with your own key, so the live `hypa-firebase` project's App Check doesn't recognise it. The stories, games and controls all work, but the storyteller's voice and her answers stay off (lines play silently with subtitles). For the full app with none of these steps, use [hypa-firebase.web.app](https://hypa-firebase.web.app).
 
-**Want the voice and answers on Android, iPhone or Quest?** Make a debug token with `python3 tools/appcheck-debug.py token` (it is saved in `.appcheck-debug-token`, which Git ignores) and send it to us through the hackathon's [Devpost page](https://firebasehybridaihackathon.devpost.com/). We'll register it and send back a config file for `Assets/HypaFirebase/Resources/`. Then rebuild. Details: [docs/story-circle.md](docs/story-circle.md#0-a-local-web-build-on-the-live-project-the-default).
+**Want the voice and answers in your own build?** Ask us for a debug token through the hackathon's [Devpost page](https://firebasehybridaihackathon.devpost.com/). It is already registered for web, Android, iPhone and Quest. Put it in `.env.local` at the repository root (Git ignores it, like `functions/.secret.local`), run the setup once, then build:
+
+```bash
+echo 'APPCHECK_DEBUG_TOKEN=<the token we sent you>' > .env.local
+python3 tools/appcheck-debug.py setup     # writes the local configs (git-ignored); no Firebase login needed
+tools/build.sh web                        # or android, quest, ios
+```
+
+`setup` fills in the web config and builds the token into every local Android, iPhone and Quest build, so a fresh install starts with the voice on. It also copies the config to any phone or headset connected over `adb` or Xcode. Keep the token private, and never ship or deploy a build made with it. Details: [docs/story-circle.md](docs/story-circle.md#0-a-local-web-build-on-the-live-project-the-default).
 
 ### 4. Run the web build locally
 
-With the Firebase emulators (no cloud, no login):
+On the live project, with the voice (needs the token and `setup` above):
+
+```bash
+tools/build.sh web
+node tools/live-web.mjs
+```
+
+Open `http://localhost:5003`. `tools/live-web.mjs` serves `Builds/Web` and passes the voice and answers (`/hypa/*`) to the live proxy, which only answers its own site. It also hands the page the token from `.env.local`, so a build made before you had the token works too.
+
+With the Firebase emulators instead (no cloud, no login):
 
 ```bash
 tools/build.sh web
 npx firebase-tools emulators:start --project demo-hypa
 ```
 
-Open `http://localhost:5002`. The Emulator UI is at `http://localhost:4000`. Cloud Gemini has no emulator; add `?firebase=live` to use the real project instead. Details: [docs/web-bridge.md](docs/web-bridge.md).
+Open `http://localhost:5002/?firebase=emulators`. The Emulator UI is at `http://localhost:4000`. Cloud Gemini has no emulator. Details: [docs/web-bridge.md](docs/web-bridge.md).
 
 ### 5. Run the Hypa proxy locally
 
@@ -226,7 +243,7 @@ Tests: `npm --prefix functions test`. Details and deployment: [docs/hypa-proxy.m
 
 ### The storyteller is silent (subtitles only)
 
-The app can't reach the Hypa proxy. Check the internet connection. In a local build, check that the proxy is running ([step 5](#5-run-the-hypa-proxy-locally)) or that the App Check debug token is registered.
+The app can't reach the Hypa proxy. Check the internet connection. In a local build, check that `.env.local` has the token we sent you and that you ran `python3 tools/appcheck-debug.py setup` before building, or that the proxy is running ([step 5](#5-run-the-hypa-proxy-locally)). On a local web page, a console line `exchangeDebugToken` … `403` means the token is not registered: ask us for a fresh one.
 
 ### The first Yorùbá, Hausa or Igbo line is slow
 
@@ -255,7 +272,7 @@ Chrome DevTools console on the web; `adb logcat -s Unity` on Android and Quest; 
 ## Security
 
 - No Hypa API key is ever in the app, its resources or its build settings. The key lives only in Secret Manager, behind the proxy, which needs Firebase Auth and App Check.
-- Never commit `.env`, `functions/.secret.local`, `hypa_client_config_local.json`, keystores or signing passwords.
+- Never commit `.env`, `.env.local`, `functions/.secret.local`, `hypa_client_config_local.json`, keystores or signing passwords.
 - Never ship a build made with the local config or a baked App Check debug token.
 - Rotate a key at once if it is exposed.
 

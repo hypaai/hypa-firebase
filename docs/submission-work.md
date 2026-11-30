@@ -398,3 +398,15 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
 - Checked by rendering a phone view in the editor; not yet on a device or on Quest. Tests: Unity EditMode 941 of 942 pass (6000.6.8f1; the
   clay-pot picture size fails on clean `main` too), 2 new on the corner.
 
+## One debug token in `.env.local` for teammates and judges
+
+- `tools/appcheck-debug.py` takes the token from `APPCHECK_DEBUG_TOKEN` in the git-ignored `.env.local` (or the shell) before making
+  its own, and checks its format. New `setup` command: web config + baked native config + connected devices, in one step.
+- Without a signed-in Firebase CLI it reads the public web config from `https://hypa-firebase.web.app/__/firebase/init.json`; its API
+  key also serves the native apps' REST calls (checked: it has no browser restriction). So a judge needs no Firebase login, gcloud
+  or Firebase CLI: the token we register and send, one line in `.env.local`, `setup`, and a build. Before, they sent us a token and
+  waited for a config file.
+- The web bridge uses the token `tools/live-web.mjs` hands the page when the build carries none (main had lost this in the G08/G09
+  merge, so `.env.local` did nothing there). Two bridge tests (75 pass).
+- Verified: `setup` on a copy of the repo with no Firebase CLI, gcloud or devices wrote both configs with the token; a malformed or
+  missing token stops with a message. Not verified: a Unity build or device run made after `setup` on a judge's machine.

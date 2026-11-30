@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Serves Builds/Web on http://localhost:5003 for the real Firebase project (open /?firebase=live), and forwards
+// Serves Builds/Web on http://localhost:5003 for the real Firebase project (a local page's default), and forwards
 // /hypa/* to the deployed proxy. The proxy answers its own site only (no CORS), so a localhost page reaches it
 // through here, as Hosting's rewrite does on hypa-firebase.web.app. The sign-in and App Check headers pass through
 // unchanged; the proxy checks them. Needs hypa_client_config_local.json with proxyBaseUrl blank.
 //   node tools/live-web.mjs        (PROXY=https://… and PORT=… override)
-// APPCHECK_DEBUG_TOKEN=<a token from App Check → Hypa Stories Web → Manage debug tokens → Generate> gives every browser,
+// APPCHECK_DEBUG_TOKEN=<the team's registered token (tools/appcheck-debug.py)> gives every browser,
 // Incognito window and port on this machine that one token, instead of each making its own. It is put into the page as
 // it is served, never into the build or Git. Set it in your shell, or put APPCHECK_DEBUG_TOKEN=… in .env.local at the
 // repository root (git-ignored, like functions/.secret.local).
@@ -52,5 +52,5 @@ createServer(async (req, res) => {
     if (!res.headersSent) res.writeHead(502);
     res.end();
   }
-}).listen(port, "127.0.0.1", () => console.log(`Hypa web (real Firebase): http://localhost:${port}/?firebase=live  · /hypa/* → ${proxy}` +
+}).listen(port, "127.0.0.1", () => console.log(`Hypa web (real Firebase): http://localhost:${port}  · /hypa/* → ${proxy}` +
   (debugToken ? "  · shared App Check debug token on" : "")));
