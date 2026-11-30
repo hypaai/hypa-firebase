@@ -198,6 +198,8 @@ tools/build.sh web                        # or android, quest, ios
 
 `setup` fills in the web config and builds the token into every local Android, iPhone and Quest build, so a fresh install starts with the voice on. It also copies the config to any phone or headset connected over `adb` or Xcode. Keep the token private, and never ship or deploy a build made with it. Details: [docs/story-circle.md](docs/story-circle.md#0-a-local-web-build-on-the-live-project-the-default).
 
+**If that token doesn't work for you** (the console shows `exchangeDebugToken` … `403`, or the voice stays off), make your own debug token with `python3 tools/appcheck-debug.py token` (it is saved in `.appcheck-debug-token`, which Git ignores) and send it to us through the hackathon's [Devpost page](https://firebasehybridaihackathon.devpost.com/). We'll register it and send back a config file for `Assets/HypaFirebase/Resources/`. Then rebuild. Remove the `APPCHECK_DEBUG_TOKEN` line from `.env.local` first, so the script uses your own token.
+
 ### 4. Run the web build locally
 
 On the live project, with the voice (needs the token and `setup` above):
