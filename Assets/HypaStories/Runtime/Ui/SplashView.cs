@@ -48,14 +48,22 @@ namespace HypaStories
             // a near, comfortable button for anyone who doesn't think to pinch the fire
             var near = new GameObject("Splash Prompt").transform;
             near.SetParent(uiRoot, false);
-            Kit.Text(near, "Pinch the fire, or", 0.02f, new Vector3(0f, 0.058f, 0f), new Vector2(0.4f, 0.03f), KitTheme.Dim);
+            Kit.Text(near, "Pinch the fire, or", 0.02f, new Vector3(0f, PromptLineY, 0f), new Vector2(0.4f, PromptLineBox), KitTheme.Dim);
             // Gather round is solid here: you are at the campfire, and it starts the stories.
             PlaceButtons.Add(near, PlaceIds.Camp, back, enter, toHut, toVillage);
             Follow = near.gameObject.AddComponent<FollowView>();
-            Follow.Distance = 0.95f; Follow.Height = PhoneUi.Active ? -0.22f : -0.34f; // a little further than before, so the whole row sits in view
+            Follow.Distance = RowDistance; Follow.Height = RowHeight; // a little further than before, so the whole row sits in view
             Prompt = near.gameObject.AddComponent<KitGroup>();
             Prompt.Refresh();
         }
+
+        /// <summary>The campfire row (Gather round and the places): how far away, and how far below the eyes. Raised on a phone so it sits in view.</summary>
+        public const float RowDistance = 0.95f;
+        public static float RowHeight => PhoneUi.Active ? -0.22f : -0.34f;
+        /// <summary>The "Pinch the fire, or" line over the row, in the row's own space (before the phone's panel scale).</summary>
+        public const float PromptLineY = 0.058f, PromptLineBox = 0.03f;
+        /// <summary>The top of that line, from the eyes, as it is drawn (a phone scales the whole row by <see cref="PhoneUi.Panel"/>).</summary>
+        public static float PromptTop => RowHeight + (PromptLineY + PromptLineBox / 2f) * (PhoneUi.Active ? PhoneUi.Panel : 1f);
 
         /// <summary>True while you are away from the fire (the hut, the village): the Gather round row stays hidden there.</summary>
         public bool PromptAway;

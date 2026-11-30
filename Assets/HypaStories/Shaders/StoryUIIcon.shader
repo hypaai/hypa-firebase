@@ -6,12 +6,14 @@ Shader "HypaStories/UIIcon"
         _MainTex ("Icon", 2D) = "white" {}
         _Color ("Colour", Color) = (1, 1, 1, 1)
         _Opacity ("Opacity", Float) = 1
+        // LEqual (4) by default; a phone draws the panels that follow you on top of the world (Always, 8)
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ZTest ("ZTest", Float) = 4
     }
     SubShader
     {
         Tags { "Queue" = "Transparent" "RenderType" = "Transparent" "IgnoreProjector" = "True" }
         Blend SrcAlpha OneMinusSrcAlpha
-        Cull Off ZWrite Off
+        Cull Off ZWrite Off ZTest [_ZTest]
         Pass
         {
             CGPROGRAM

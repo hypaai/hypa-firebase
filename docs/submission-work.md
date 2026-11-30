@@ -367,3 +367,34 @@ hybrid router, Story Circle, the old woman), keeping both. New here:
   let go at once, and from then on each device speaks for itself, as before shared voice. With the rules deployed both play one voice.
 - Tests: Unity EditMode 927 of 928 pass (6000.6.8f1; the one failure is the clay-pot picture size that fails on clean `main`); 3 new
   `SharedVoiceTests`, 1 REST refusal test; bridge tests 70/70 (1 new). Not yet played on a device or in a WebGL build.
+
+## Phones: panels that sat on top of each other
+
+- On a phone every panel is scaled up and the campfire row raised (phone and tablet controls, above), but several panels kept their headset
+  places and met. Each now has a phone place, worked out from the row's real position and the phone scale; Quest and a desktop browser are
+  unchanged (`PhoneLayoutTests` holds both):
+  - the Story Circle card lay over the row ("Join with a code" under Gather round): raised just clear of "Pinch the fire, or";
+  - the rejoin bar lay over the "Hypa Stories" title: under the row at the fire, with finger-sized buttons;
+  - the story panel's larger controls touched its bottom edge, the next line ran into the progress bar and the hint into skip-back: the
+    panel is taller on a phone (0.47 m), its bottom edge where it was, and the hint wraps before skip-back (the hut's panel too);
+  - the circle bar lay across the story cards: on a phone's story list it is two rows, left of the language chips and under the cards;
+  - the hut's language chips lay on the door row and, inside, over her and the item cards: under the row, with finger-sized chips;
+  - inside the hut the item cards drew through an open story panel: on a phone they step aside while it shows.
+  - on a phone the panels that follow you draw on top of the world (`OnTop`, from `FollowView`), as a flat screen's controls do: the
+    village elder standing close covered his own story list. Things placed in the world (item cards, a friend's name tag) still hide
+    behind what is in front of them. The UI shaders gain a `_ZTest` property whose default is the depth test they always had;
+  - on a phone's story list the rejoin bar (now two rows) and the "pick the story" note go beside the cards, where the circle bar goes;
+  - at the hut door the chips are centred under the row (`PlaceButtons.CenterX`: the row reaches further left than right) with a gap;
+    inside, "Talk with her" sits beside them and the pair sits low, under the item cards; the item cards tip up to 80° to face you.
+- Checked by rendering the phone layouts (75°, 2000×924) in the editor; not yet on a device. Tests: Unity EditMode 898 of 899 pass
+  (6000.6.8f1; the clay-pot picture size fails on clean `main` too), 9 new `PhoneLayoutTests`.
+
+## Story Circle: the circle box sits in the corner
+
+- The circle box (code, Copy code, Copy link, Leave) sat over the story panel, where it crowded the race's standings. On a phone and on
+  the web it is pinned to the top-left corner of the screen (`ScreenCorner`): inside the safe area, so clear of a notch, and drawn smaller
+  if the phone is held upright and it would not fit. It draws on top of the world there. On Quest it stays above the story panel, and it
+  does not draw through the world. On a phone it is two rows, elsewhere one.
+- Checked by rendering a phone view in the editor; not yet on a device or on Quest. Tests: Unity EditMode 941 of 942 pass (6000.6.8f1; the
+  clay-pot picture size fails on clean `main` too), 2 new on the corner.
+

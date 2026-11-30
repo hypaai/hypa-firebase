@@ -280,6 +280,120 @@ namespace HypaStories
     /// around a little, and glides back in front when you turn more than <see cref="Threshold"/> degrees or move away.
     /// It always faces you and sits <see cref="Height"/> metres relative to eye level.
     /// </summary>
+    /// <summary>
+    /// On a phone, the panels that follow you (<see cref="FollowView"/>) draw on top of the world, as a flat screen's own controls do:
+    /// at arm's length in a headset the world rarely comes between you and a panel, but on a phone the elder standing close, a hut wall
+    /// or a table covered the story cards and chips. Each material gets one copy that skips the depth test; things placed in the world
+    /// (an item card over its shelf, a friend's name tag) keep the original, so they are still hidden behind what is in front of them.
+    /// </summary>
+    public static class OnTop
+    {
+        const int Always = (int)UnityEngine.Rendering.CompareFunction.Always;
+        static readonly int ZTestId = Shader.PropertyToID("_ZTest"), GuiZTestId = Shader.PropertyToID("unity_GUIZTestMode");
+        static readonly Dictionary<Material, Material> _copies = new Dictionary<Material, Material>();
+        static readonly HashSet<Material> _made = new HashSet<Material>();
+
+        /// <summary>The on-top copy of <paramref name="m"/> (made once), or <paramref name="m"/> itself if it is already one.</summary>
+        public static Material Of(Material m)
+        {
+            if (m == null || _made.Contains(m)) return m;
+            if (_copies.TryGetValue(m, out var copy) && copy != null) return copy;
+            copy = new Material(m) { name = m.name + " (on top)" };
+            copy.SetInt(ZTestId, Always);    // the Kit panel, icon, card and picture shaders
+            copy.SetInt(GuiZTestId, Always); // TextMesh Pro
+            _copies[m] = copy;
+            _made.Add(copy);
+            return copy;
+        }
+
+        public static bool IsOnTop(Material m) => m != null && _made.Contains(m);
+
+        /// <summary>Everything drawn under <paramref name="root"/> (shown or not) draws on top of the world.</summary>
+        public static void Apply(Transform root)
+        {
+            foreach (var t in root.GetComponentsInChildren<TMP_Text>(true))
+            {
+                var m = t.fontSharedMaterial;
+                var c = Of(m);
+                if (c != m) t.fontSharedMaterial = c;
+            }
+            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r.GetComponent<TMP_Text>() != null || r.GetComponent<TMP_SubMesh>() != null) continue; // TextMesh Pro sets its own
+                var ms = r.sharedMaterials;
+                var changed = false;
+                for (var i = 0; i < ms.Length; i++)
+                {
+                    var c = Of(ms[i]);
+                    if (c != ms[i]) { ms[i] = c; changed = true; }
+                }
+                if (changed) r.sharedMaterials = ms;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Pins a panel to the top-left corner of what you see. On a phone or in a browser it is fixed to the screen's corner (inside the
+    /// safe area, clear of a notch), wherever you look. In a headset it is head-locked at the top left of your view, at a comfortable
+    /// angle rather than at the lens's blurry edge. Drawn on top of the world, like a screen's own controls.
+    /// </summary>
+    public sealed class ScreenCorner : MonoBehaviour
+    {
+        /// <summary>The panel's size in its own units, before <see cref="Scale"/>.</summary>
+        public Vector2 Size = new Vector2(0.4f, 0.1f);
+        /// <summary>How far in front of the eyes (m), and how big the panel is drawn (a phone's panels are larger).</summary>
+        public float Distance = 1f, Scale = 1f;
+        /// <summary>In a headset: how far left of and above the middle of your view the panel's middle sits.</summary>
+        public const float HeadsetLeftDeg = 28f, HeadsetUpDeg = 18f;
+        /// <summary>On a screen: the gap kept to the corner, as a share of the view's half height.</summary>
+        public const float Margin = 0.05f;
+
+        int _onTopCount = -1;
+
+        void LateUpdate()
+        {
+            var cam = Camera.main;
+            if (cam != null) Place(cam);
+        }
+
+        public void Place(Camera cam)
+        {
+            var t = cam.transform;
+            if (UnityEngine.XR.XRSettings.isDeviceActive)
+            {
+                var turn = Quaternion.Euler(-HeadsetUpDeg, -HeadsetLeftDeg, 0f);
+                transform.SetPositionAndRotation(t.TransformPoint(turn * Vector3.forward * Distance), t.rotation * turn);
+                transform.localScale = Vector3.one * Scale;
+            }
+            else
+            {
+                var sa = Screen.safeArea;
+                var safe = Screen.width > 0 && Screen.height > 0
+                    ? new Rect(sa.x / Screen.width, sa.y / Screen.height, sa.width / Screen.width, sa.height / Screen.height) : new Rect(0f, 0f, 1f, 1f);
+                var (local, scale) = FlatCorner(cam.fieldOfView, cam.aspect, safe, Size, Scale, Distance);
+                transform.SetPositionAndRotation(t.TransformPoint(local), t.rotation);
+                transform.localScale = Vector3.one * scale;
+            }
+            if (transform.hierarchyCount != _onTopCount) { OnTop.Apply(transform); _onTopCount = transform.hierarchyCount; }
+        }
+
+        /// <summary>
+        /// The panel's middle in the camera's space, and its drawn scale, for the top-left corner of a flat view: <paramref name="vfovDeg"/>
+        /// tall, <paramref name="aspect"/> wide over tall, <paramref name="safe01"/> the safe area (0..1, from the bottom left). A view too
+        /// narrow for the panel (a phone held upright) draws it smaller. Pure, unit tested.
+        /// </summary>
+        public static (Vector3 local, float scale) FlatCorner(float vfovDeg, float aspect, Rect safe01, Vector2 size, float scale, float distance)
+        {
+            var halfH = distance * Mathf.Tan(vfovDeg / 2f * Mathf.Deg2Rad);
+            var halfW = halfH * aspect;
+            float left = -halfW + 2f * halfW * safe01.xMin, right = -halfW + 2f * halfW * safe01.xMax;
+            var top = -halfH + 2f * halfH * safe01.yMax;
+            var m = Margin * halfH;
+            var s = Mathf.Min(scale, Mathf.Max(0.01f, (right - left - 2f * m) / size.x));
+            return (new Vector3(left + m + size.x * s / 2f, top - m - size.y * s / 2f, distance), s);
+        }
+    }
+
     public sealed class FollowView : MonoBehaviour
     {
         public float Distance = 1.2f, Height = -0.1f, YawOffset, Threshold = 32f, Speed = 3.5f;
@@ -313,10 +427,15 @@ namespace HypaStories
             if (d.sqrMagnitude > 1e-6f) transform.rotation = Quaternion.LookRotation(d.normalized, Vector3.up);
         }
 
+        int _onTopCount = -1;
+
         void LateUpdate()
         {
             // A phone holds the panel in the hand. The same metres need to cover more of the glass than they do in a headset.
             if (PhoneUi.Active) transform.localScale = Vector3.one * PhoneUi.Panel;
+            // ...and on a flat screen a panel that follows you is the screen's own, so nothing in the world (the elder standing close, a
+            // wall, a table) may cover it: drawn on top. Checked again whenever something is added under it.
+            if (PhoneUi.Active && transform.hierarchyCount != _onTopCount) { OnTop.Apply(transform); _onTopCount = transform.hierarchyCount; }
             var h = Head;
             if (h == null) return;
             if (!_placed) { Snap(); return; }

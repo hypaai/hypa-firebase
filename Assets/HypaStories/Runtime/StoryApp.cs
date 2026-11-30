@@ -86,6 +86,9 @@ namespace HypaStories
         TMPro.TextMeshPro _roomNoteText;
         int _roomNoteId;
         KitGroup _codeChip;                 // the circle's code, on screen for as long as you are in the circle
+        ScreenCorner _codeCorner;
+        FollowView _codeFollow;
+        FollowView _roomNoteFollow;
         TMPro.TextMeshPro _codeChipText;
         KitButton _copyCode, _copyLink;
         int _copiedId;
@@ -96,6 +99,7 @@ namespace HypaStories
         bool _hostResume;
         Coroutine _followHost;
         KitGroup _rejoinChip;
+        FollowView _rejoinFollow;
         TMPro.TextMeshPro _rejoinText;
         bool _rejoinShown;
         static long LocalNowMs => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -263,7 +267,7 @@ namespace HypaStories
             var note = new GameObject("Room Note").transform;
             note.SetParent(_ui, false);
             _roomNoteText = Kit.Text(note, "", 0.02f, Vector3.zero, new Vector2(0.7f, 0.08f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.SerifItalic);
-            var nf = note.gameObject.AddComponent<FollowView>();
+            var nf = _roomNoteFollow = note.gameObject.AddComponent<FollowView>();
             nf.Distance = 1.0f; nf.Height = -0.12f;
             _roomNote = note.gameObject.AddComponent<KitGroup>();
             _roomNote.Refresh();
@@ -271,26 +275,62 @@ namespace HypaStories
 
             var chip = new GameObject("Circle Code").transform;
             chip.SetParent(_ui, false);
-            Kit.Glass(chip, "Card", Vector3.zero, new Vector2(0.58f, 0.056f));
-            _codeChipText = Kit.Text(chip, "", 0.02f, new Vector3(-0.21f, 0f, 0f), new Vector2(0.14f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 12, false);
-            _copyCode = Kit.Button(chip, new Vector3(-0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy code", null, KitStyle.Primary, () => CopyCircle(false), null, 0.014f);
-            _copyLink = Kit.Button(chip, new Vector3(0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy link", null, KitStyle.Ghost, () => CopyCircle(true), null, 0.014f);
-            // Back keeps you in the circle (the host picks the next story); this is the way out
-            Kit.Button(chip, new Vector3(0.2f, 0f, 0f), new Vector2(0.11f, 0.038f), "Leave", "log-out", KitStyle.Ghost, () => _ = LeaveCircleFromChipAsync(), null, 0.014f);
-            var cf = chip.gameObject.AddComponent<FollowView>();
-            cf.Distance = 1.0f; cf.Height = 0.17f; // above the story panel, clear of the room note below it
+            if (PhoneUi.Active)
+            {
+                // a phone: two rows (the code over its buttons), narrow enough to sit beside the story list, with finger-sized buttons
+                Kit.Glass(chip, "Card", Vector3.zero, new Vector2(CodeChipPhoneW, CodeChipPhoneH));
+                _codeChipText = Kit.Text(chip, "", 0.022f, new Vector3(0f, 0.032f, 0f), new Vector2(0.3f, 0.035f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 12, false);
+                _copyCode = Kit.Button(chip, new Vector3(-0.122f, -0.024f, 0f), new Vector2(0.116f, 0.052f), "Copy code", null, KitStyle.Primary, () => CopyCircle(false), null, 0.016f);
+                _copyLink = Kit.Button(chip, new Vector3(0f, -0.024f, 0f), new Vector2(0.116f, 0.052f), "Copy link", null, KitStyle.Ghost, () => CopyCircle(true), null, 0.016f);
+                Kit.Button(chip, new Vector3(0.122f, -0.024f, 0f), new Vector2(0.116f, 0.052f), "Leave", null, KitStyle.Ghost, () => _ = LeaveCircleFromChipAsync(), null, 0.016f);
+            }
+            else
+            {
+                Kit.Glass(chip, "Card", Vector3.zero, new Vector2(CodeChipW, CodeChipH));
+                _codeChipText = Kit.Text(chip, "", 0.02f, new Vector3(-0.21f, 0f, 0f), new Vector2(0.14f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 12, false);
+                _copyCode = Kit.Button(chip, new Vector3(-0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy code", null, KitStyle.Primary, () => CopyCircle(false), null, 0.014f);
+                _copyLink = Kit.Button(chip, new Vector3(0.065f, 0f, 0f), new Vector2(0.12f, 0.038f), "Copy link", null, KitStyle.Ghost, () => CopyCircle(true), null, 0.014f);
+                // Back keeps you in the circle (the host picks the next story); this is the way out
+                Kit.Button(chip, new Vector3(0.2f, 0f, 0f), new Vector2(0.11f, 0.038f), "Leave", "log-out", KitStyle.Ghost, () => _ = LeaveCircleFromChipAsync(), null, 0.014f);
+            }
+            // On a phone and on the web the bar sits in the top-left corner, out of the way of the story and the race. Quest keeps it
+            // floating above the story panel, where it was, and it is not drawn through the world.
+            if (CodeInCorner)
+            {
+                var corner = _codeCorner = chip.gameObject.AddComponent<ScreenCorner>();
+                corner.Size = PhoneUi.Active ? new Vector2(CodeChipPhoneW, CodeChipPhoneH) : new Vector2(CodeChipW, CodeChipH);
+                corner.Scale = PhoneUi.Active ? PhoneUi.Panel : 1f;
+            }
+            else
+            {
+                var cf = _codeFollow = chip.gameObject.AddComponent<FollowView>();
+                cf.Distance = 1.0f; cf.Height = 0.17f; // above the story panel, clear of the room note below it
+            }
             _codeChip = chip.gameObject.AddComponent<KitGroup>();
             _codeChip.Refresh();
             _codeChip.Set(0f);
 
             var back = new GameObject("Rejoin Circle").transform;
             back.SetParent(_ui, false);
-            Kit.Glass(back, "Card", Vector3.zero, new Vector2(0.44f, 0.056f));
-            _rejoinText = Kit.Text(back, "", 0.018f, new Vector3(-0.13f, 0f, 0f), new Vector2(0.17f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 11, false);
-            Kit.Button(back, new Vector3(0.025f, 0f, 0f), new Vector2(0.12f, 0.038f), "Rejoin", null, KitStyle.Primary, RejoinCircle, null, 0.014f);
-            Kit.Button(back, new Vector3(0.155f, 0f, 0f), new Vector2(0.12f, 0.038f), "No thanks", null, KitStyle.Ghost, () => _rejoin.Clear(), null, 0.014f);
-            var bf = back.gameObject.AddComponent<FollowView>();
-            bf.Distance = 1.0f; bf.Height = 0.17f; // where the circle's code was
+            // on a phone the bar and its buttons are bigger, so a finger can hit them (a headset's pinch ray can hit the small ones)
+            if (PhoneUi.Active)
+            {
+                // a phone: two rows (the code over its buttons) like the circle bar, so it fits beside the story list too
+                Kit.Glass(back, "Card", Vector3.zero, new Vector2(RejoinBarPhoneW, RejoinBarPhoneH));
+                _rejoinText = Kit.Text(back, "", 0.022f, new Vector3(0f, 0.032f, 0f), new Vector2(0.28f, 0.035f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 11, false);
+                Kit.Button(back, new Vector3(-0.07f, -0.024f, 0f), new Vector2(0.13f, 0.052f), "Rejoin", null, KitStyle.Primary, RejoinCircle, null, 0.017f);
+                Kit.Button(back, new Vector3(0.07f, -0.024f, 0f), new Vector2(0.13f, 0.052f), "No thanks", null, KitStyle.Ghost, () => _rejoin.Clear(), null, 0.017f);
+            }
+            else
+            {
+                Kit.Glass(back, "Card", Vector3.zero, new Vector2(0.44f, 0.056f));
+                _rejoinText = Kit.Text(back, "", 0.018f, new Vector3(-0.13f, 0f, 0f), new Vector2(0.17f, 0.04f), KitTheme.Paper, TMPro.TextAlignmentOptions.Center, KitFont.UiBold, 11, false);
+                Kit.Button(back, new Vector3(0.025f, 0f, 0f), new Vector2(0.12f, 0.038f), "Rejoin", null, KitStyle.Primary, RejoinCircle, null, 0.014f);
+                Kit.Button(back, new Vector3(0.155f, 0f, 0f), new Vector2(0.12f, 0.038f), "No thanks", null, KitStyle.Ghost, () => _rejoin.Clear(), null, 0.014f);
+            }
+            var bf = _rejoinFollow = back.gameObject.AddComponent<FollowView>();
+            var rp = RejoinBarPlace(false, false);
+            bf.Distance = 1.0f; bf.Height = rp.height; bf.YawOffset = rp.yaw; // where the circle's code was
             _rejoinChip = back.gameObject.AddComponent<KitGroup>();
             _rejoinChip.Refresh();
             _rejoinChip.Set(0f);
@@ -1053,7 +1093,8 @@ namespace HypaStories
                 var code = await s.CreateAsync(story.Id, lang.Code, CircleMe());
                 var site = RoomCode.SiteOf(Application.absoluteURL) ?? RoomCode.DefaultSite;
                 Debug.Log($"Hypa Stories: Story Circle {code} ({RoomCode.Link(site, code)}) as {s.Room.Identity}");
-                ShowRoomNote($"Story Circle {code}\nFriends join with this code, or at {RoomCode.Link(site, code)}", 15f);
+                // the circle bar shows the code with Copy code and Copy link; on a phone the same words in a note only crowded it
+                if (!PhoneUi.Active) ShowRoomNote($"Story Circle {code}\nFriends join with this code, or at {RoomCode.Link(site, code)}", 15f);
                 _rejoin.Remember(code, CreatedLocalMs(s), LocalNowMs);
                 ShowCircleCode();
             }
@@ -1213,10 +1254,88 @@ namespace HypaStories
             _ = JoinCircleAsync(code, rejoin: true);
         }
 
+        /// <summary>The circle code sits in the screen corner on a phone and on the web. Quest keeps it above the story panel.</summary>
+        static bool CodeInCorner =>
+#if UNITY_WEBGL && !UNITY_EDITOR
+            true;
+#else
+            PhoneUi.Active;
+#endif
+
+        /// <summary>The circle bar on a phone: two rows, this wide and tall before the panel scale.</summary>
+        public const float CodeChipPhoneW = 0.38f, CodeChipPhoneH = 0.115f;
+
+        /// <summary>The circle bar on Quest and the web: one row, this wide and tall.</summary>
+        public const float CodeChipW = 0.58f, CodeChipH = 0.056f;
+
+        /// <summary>
+        /// A place beside a phone's story list, 1 m away: how far above the eyes and how far round to the left (negative yaw). The cards
+        /// fill the middle of the screen there, so the rejoin bar and the room note go to the open ground left of the language chips,
+        /// under the cards. Elsewhere, and on Quest and the web: 0.17 m up, in the middle. Pure, so it is tested.
+        /// </summary>
+        public static (float height, float yaw) BesideListPlace(bool onList) => PhoneUi.Active && onList ? (-0.3f, -38f) : (0.17f, 0f);
+
+        /// <summary>
+        /// The story list is on screen: not only the list screen, which it still is while a picked story is being made ready ("Gathering
+        /// around the fire…", the list already gone). The bars beside the list on a phone go back to their own places then.
+        /// </summary>
+        bool ListShown => _screen == Screen.List && !_busy && _list != null && _list.Root.gameObject.activeSelf;
+
+        /// <summary>Moves the room note when the screen changes (a phone's story list has its own place for it).</summary>
+        void UpdateRoomNotePlace()
+        {
+            if (_roomNoteFollow == null) return;
+            var place = RoomNotePlace(ListShown);
+            if (Mathf.Approximately(_roomNoteFollow.Height, place.height) && Mathf.Approximately(_roomNoteFollow.YawOffset, place.yaw)) return;
+            _roomNoteFollow.Height = place.height; _roomNoteFollow.YawOffset = place.yaw;
+            _roomNoteText.rectTransform.sizeDelta = new Vector2(place.width, 0.08f);
+            if (_roomNoteFollow.gameObject.activeInHierarchy) _roomNoteFollow.Snap();
+        }
+
+        /// <summary>The rejoin bar on a phone: two rows, this wide and tall before the panel scale.</summary>
+        public const float RejoinBarPhoneW = 0.32f, RejoinBarPhoneH = 0.115f;
+        /// <summary>The gap kept between the campfire row and the rejoin bar under it on a phone.</summary>
+        const float RejoinBarGap = 0.03f;
+
+        /// <summary>
+        /// Where the rejoin bar sits, 1 m away: how far above (or below) the eyes, and how far round (negative: left). On Quest and a
+        /// desktop browser: 0.17 m up, where the circle's code was. On a phone at the campfire that is where the floating "Hypa Stories"
+        /// title shows, so it sits under the Gather round row instead; on a phone's story list the cards fill the middle, so it takes
+        /// the circle bar's place beside them (the two are never shown together). Pure, so it is tested.
+        /// </summary>
+        public static (float height, float yaw) RejoinBarPlace(bool atCamp, bool onList)
+        {
+            if (!PhoneUi.Active) return (0.17f, 0f);
+            if (onList) return BesideListPlace(true);
+            if (!atCamp) return (0.17f, 0f);
+            var s = PhoneUi.Panel;
+            // the row is 0.95 m away and the bar 1 m: bring the row's bottom edge out to the bar's distance so they line up on screen
+            var rowBottom = (SplashView.RowHeight - PlaceButtons.Height / 2f * s) * (1.0f / SplashView.RowDistance);
+            return (rowBottom - RejoinBarGap - RejoinBarPhoneH / 2f * s, 0f);
+        }
+
+        /// <summary>
+        /// Where a room note ("pick the story to tell together") sits: under the story panel's place everywhere, except on a phone's story
+        /// list, where that is over the pager: there it goes above the circle bar's place, beside the cards, and wraps narrower. Pure.
+        /// </summary>
+        public static (float height, float yaw, float width) RoomNotePlace(bool onList)
+        {
+            if (!PhoneUi.Active || !onList) return (-0.12f, 0f, 0.7f);
+            var chip = BesideListPlace(true);
+            return (chip.height + RejoinBarPhoneH / 2f * PhoneUi.Panel + 0.07f, chip.yaw, 0.3f);
+        }
+
         /// <summary>Shows the offer to rejoin on the story list and at home, never during a story or while in a circle.</summary>
         void UpdateRejoinOffer()
         {
             if (_rejoinChip == null) return;
+            UpdateRoomNotePlace();
+            var rp = RejoinBarPlace(_screen == Screen.Splash, ListShown);
+            if (!Mathf.Approximately(_rejoinFollow.Height, rp.height) || !Mathf.Approximately(_rejoinFollow.YawOffset, rp.yaw))
+            {
+                _rejoinFollow.Height = rp.height; _rejoinFollow.YawOffset = rp.yaw;
+                if (_rejoinShown) _rejoinFollow.Snap();
+            }
             var code = _rejoin.Available(LocalNowMs);
             var show = code != null && !InCircle && !_busy && !_rejoining && _screen != Screen.Play && !(_circleView != null && _circleView.Shown);
             if (show == _rejoinShown) return;
@@ -2195,7 +2314,12 @@ namespace HypaStories
             _copyLink.SetLabel("Copy link");
             _codeChip.Refresh();
             _codeChip.Set(1f);
-            _codeChip.GetComponent<FollowView>().Snap();
+            if (_codeCorner != null)
+            {
+                var view = _cam != null ? _cam.GetComponent<Camera>() : null;
+                if (view != null) _codeCorner.Place(view);
+            }
+            else _codeFollow.Snap();
         }
 
         void CopyCircle(bool link)
@@ -2270,13 +2394,15 @@ namespace HypaStories
         void BuildDoorRows()
         {
             System.Action back = HypaShell.Instance != null ? (System.Action)(() => HypaShell.Instance.ExitToHome()) : null;
-            AddDoorRow("Hut Door Buttons", "The hut", HutTrailLayout.AtDoor, row =>
+            AddDoorRow(HutDoorRow, "The hut", HutTrailLayout.AtDoor, row =>
                 PlaceButtons.Add(row, PlaceIds.Hut, back, BackToTheFire, StepInside, () => Places.GoTo(PlaceIds.Gathering)));
             AddDoorRow("Village Gate Buttons", "The village", VillageLayout.AtGate, row =>
                 PlaceButtons.Add(row, PlaceIds.Gathering, back, BackToTheFire, () => Places.GoTo(PlaceIds.Hut), MeetTheLocals));
             AddDoorRow("Elder Buttons", "Stories with the elder", VillageLayout.AtLocal, row =>
                 PlaceButtons.Add(row, PlaceIds.Gathering, back, BackToTheFire, () => Places.GoTo(PlaceIds.Hut), () => OpenStories(true), "Narrate story"), true);
         }
+
+        const string HutDoorRow = "Hut Door Buttons";
 
         void AddDoorRow(string name, string title, System.Func<Vector2, bool> at, System.Action<Transform> buttons, bool elderRow = false)
         {
@@ -2285,7 +2411,7 @@ namespace HypaStories
             Kit.Text(row, title, 0.02f, new Vector3(0f, 0.058f, 0f), new Vector2(0.5f, 0.03f), KitTheme.Dim);
             buttons(row);
             var f = row.gameObject.AddComponent<FollowView>();
-            f.Distance = 0.95f; f.Height = PhoneUi.Active ? -0.22f : -0.34f;
+            f.Distance = SplashView.RowDistance; f.Height = SplashView.RowHeight; // the same place as the campfire's row
             var g = row.gameObject.AddComponent<KitGroup>();
             g.Refresh();
             g.Set(0f);
@@ -2402,6 +2528,9 @@ namespace HypaStories
                     if (on) d.Row.GetComponent<FollowView>().Snap();
                 }
                 if (on) d.Group.Set(d.Shown);
+                // the hut's language chips sit under its door row on a phone, centred on it (the row is not centred on its origin)
+                if (d.Row.name == HutDoorRow && _hut != null)
+                    _hut.SetDoorRow(d.Shown > 0.5f, PlaceButtons.CenterX(PlaceIds.Hut, HypaShell.Instance != null));
             }
         }
     }
