@@ -33,11 +33,13 @@ Built for the [Firebase Hybrid AI Hackathon](https://firebasehybridaihackathon.d
 | Platform | How to get it | Notes |
 | --- | --- | --- |
 | **Web** | Open **[hypa-firebase.web.app](https://hypa-firebase.web.app)** | Works in any modern browser, on a computer, phone or tablet. Nothing to install. |
-| **Android** | _Download link to be added_ | Android 10 or newer. |
-| **iPhone** | _TestFlight link to be added_ | On-device answers need an iPhone with Apple Intelligence (iOS 26). Other iPhones use the cloud. |
-| **Meta Quest** | _Install link to be added_ | Quest 3 or 3S recommended. Hands or controllers. |
+| **Android** | Build from source: [step 3](#3-build-each-platform) | Android 10 or newer. |
+| **iPhone** | Build from source: [step 3](#3-build-each-platform) | Needs a Mac with Xcode. On-device answers need an iPhone with Apple Intelligence (iOS 26). Other iPhones use the cloud. |
+| **Meta Quest** | Build from source: [step 3](#3-build-each-platform) | Quest 3 or 3S recommended. Hands or controllers. |
 
 No API key or account is needed: the app signs you in anonymously, and every AI call goes through our own server.
+
+The web app is the quickest way to try everything. Android, iPhone and Quest are built from this repository with one command each: see [Build from GitHub](#build-from-github).
 
 **On-device AI in the browser (optional).** Use desktop Chrome 139 or newer. Turn on `chrome://flags/#prompt-api-for-gemini-nano-multimodal-input`, restart Chrome, then select **Get on-device AI** on Home. The model downloads once. Other browsers use Gemini in the cloud.
 
@@ -178,11 +180,13 @@ The same builds are in Unity under **Hypa → Build**. Web, Android and iOS are 
 
 | Platform | Install |
 | --- | --- |
-| Android | `adb install -r Builds/Android/HypaStories.apk` |
-| Quest | `adb install -r Builds/Quest/HypaStories.apk` |
-| iPhone | Open `Builds/IOS/Unity-iPhone.xcodeproj`, pick your team under **Signing & Capabilities**, and run. Or in one step: `tools/build.sh ios --device "<your iPhone>" --team <team id>` |
+| Android | Turn on **Developer options → USB debugging**, connect the phone by USB, then `adb install -r Builds/Android/HypaStories.apk`. Open **Hypa Stories** from the app list. |
+| Quest | Turn on developer mode in the Meta Horizon phone app, connect the headset by USB and allow USB debugging in the headset, then `adb install -r Builds/Quest/HypaStories.apk`. Open it from **Library → Unknown Sources**. |
+| iPhone | Turn on **Settings → Privacy & Security → Developer Mode**. Open `Builds/IOS/Unity-iPhone.xcodeproj` in Xcode, pick your team under **Signing & Capabilities**, choose your iPhone and press **Run**. Or in one step: `tools/build.sh ios --device "<your iPhone>" --team <team id>` |
 
-A local build talks to the live `hypa-firebase` project once its App Check debug token is set up: see [docs/story-circle.md](docs/story-circle.md#0-a-local-web-build-on-the-live-project-the-default).
+`adb devices` should list the phone or headset before you install. Replace an older copy with the same `adb install -r` command.
+
+A build you make yourself is signed with your own key, so the live `hypa-firebase` project's App Check doesn't recognise it. The stories, games and controls all work, but the storyteller's voice and her answers may stay off (lines then play silently with subtitles). The voice and answers are always on at [hypa-firebase.web.app](https://hypa-firebase.web.app). Project owners can turn them on for a local build by registering an App Check debug token: see [docs/story-circle.md](docs/story-circle.md#0-a-local-web-build-on-the-live-project-the-default).
 
 ### 4. Run the web build locally
 
